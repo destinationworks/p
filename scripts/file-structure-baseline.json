@@ -249,7 +249,7 @@
   },
   "packages/code-index/test/vector-store.test.ts": {
     "classes": 0,
-    "lines": 703
+    "lines": 694
   },
   "packages/coding-agent/examples/extensions/border-status-editor.ts": {
     "classes": 2,
