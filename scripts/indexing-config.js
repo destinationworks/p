@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const CONFIG_FILE = "code-rag.json";
-const BOOLEAN_FIELDS = new Set(["enableTray"]);
+const BOOLEAN_FIELDS = new Set(["enableTray", "serviceEnabled"]);
 const NUMERIC_FIELDS = new Set([
   "maxEmbeddingBatchSize",
   "maxCpuThreads",

@@ -40,6 +40,10 @@ function repositoryNeedsEmbedding(repository) {
 
 export async function waitForIndexingServiceReady(agentDir, timeoutMs) {
   const config = readJson(path.join(agentDir, "code-rag.json"));
+  if (config?.serviceEnabled === false) {
+    console.log("Code indexing service is disabled (serviceEnabled: false); skipping readiness check.");
+    return;
+  }
   const configuredDevice = typeof config?.embeddingDevice === "string" ? config.embeddingDevice : undefined;
   const denseEmbeddings = config?.searchMode !== "bm25-only";
   const expectedFingerprint = computeIndexingRuntimeConfigFingerprint(agentDir);
@@ -54,6 +58,8 @@ export async function waitForIndexingServiceReady(agentDir, timeoutMs) {
 }
 
 export function assertIndexingServiceRuntime(agentDir, expectedRoot) {
+  const config = readJson(path.join(agentDir, "code-rag.json"));
+  if (config?.serviceEnabled === false) return;
   const runtimeRoot = fs.realpathSync(expectedRoot);
   const expectedDaemon = path.join(runtimeRoot, "packages", "coding-agent", "dist", "indexing-service-daemon.js");
   const status = readJson(path.join(agentDir, "indexing-service-status.json"));
