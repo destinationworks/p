@@ -90,16 +90,18 @@ test("the required check still runs on the self-hosted fallback when selection f
 
 test("package installation is confined to GitHub-hosted runners", () => {
   const build = job("build-check-test");
-  const install = step(build, "Install ripgrep on GitHub-hosted runner");
+  const install = step(build, "Install ripgrep and fd on GitHub-hosted runner");
   assert.match(install, /\n\s+if: runner\.environment == 'github-hosted'\n/);
-  assert.match(install, /sudo apt-get install -y --no-install-recommends ripgrep/);
+  // The find and grep tool tests need both binaries; a hosted runner has neither fd nor a way to download it.
+  assert.match(install, /sudo apt-get install -y --no-install-recommends ripgrep fd-find\n/);
+  assert.match(install, /command -v fdfind/);
   // A sudo invocation: `sudo` followed by an argument, outside a comment. Prose like "(no sudo)" is not one.
   const sudoLines = workflow.split("\n").filter((line) => /(?:^|[\s;&|(])sudo\s+[\w-]/.test(line.replace(/#.*/, "")));
   assert.equal(sudoLines.length, 2);
   for (const line of sudoLines) {
     assert.ok(install.includes(line), `sudo outside the hosted install step: ${line.trim()}`);
   }
-  assert.ok(build.indexOf("Install ripgrep on GitHub-hosted runner") < build.indexOf("- name: Verify runner prerequisites"));
+  assert.ok(build.indexOf("Install ripgrep and fd on GitHub-hosted runner") < build.indexOf("- name: Verify runner prerequisites"));
 });
 
 function escape(text) {

@@ -1,0 +1,22 @@
+# 2026-12-03 — A CI run overflowed to a hosted runner failed because the hosted install step lacked fd
+
+- **Status:** Resolved
+- **Task/context:** After #201 let `build-check-test` overflow to free GitHub-hosted runners, `main` CI went red on several consecutive merge commits while the same commits passed on the self-hosted pool. The session was closing out the Nov-Dec PR backlog and needed a green `main` before reinstalling `p`.
+- **Unexpected observation or failure:** CI on the squash commit of #211 failed in `Test with coverage` with `Error: fd is not available and could not be downloaded` (`src/core/tools/find.ts`), four times, while the rerun of an earlier red run (`a4d439fd8`, self-hosted) passed unchanged. Earlier red runs on the self-hosted runner showed unrelated 30 s and 60 s test timeouts. Together they looked like one flaky suite.
+- **Evidence:**
+  - The failing job's runner was `GitHub Actions 1000001611`; the passing rerun and the timeout failures ran on the self-hosted `mini-pc-dst0-p`.
+  - The hosted job had `Install ripgrep on GitHub-hosted runner` as its only package step, so `fd` was absent. The find tool resolves `fd` or `fdfind` on `PATH`, otherwise it downloads `sharkdp/fd` from GitHub, which a hosted runner without a token cannot do reliably.
+  - The self-hosted failures were load: the mini-PC runner also serves the indexing daemon (one Python process at 257% CPU), the llm-orchestrator workers and other repositories' CI jobs, with load average 6-7.6.
+- **Approaches tried:**
+  - **Attempt:** Treat all red runs as one load flake and rerun them.
+    - **Outcome:** Partial
+    - **Why:** Correct for the self-hosted timeouts (`a4d439fd8` and #211 passed on rerun), wrong for the hosted-runner failure, which would fail every time it was routed to a hosted runner.
+  - **Attempt:** Read the failed job's annotations and runner name instead of the log tail.
+    - **Outcome:** Worked
+    - **Why:** `--log-failed` returned nothing for the hosted job; the check-run annotations carried the `fd` error and the job record carried the runner name.
+- **Root cause:** #201 added `ripgrep` to the hosted install step but not `fd`, the other binary the tool tests need. The self-hosted runner has `fd` preinstalled, so the gap only appeared when `select-runner` chose a hosted runner, which made the failure look intermittent.
+- **Resolution:** The hosted install step now installs `ripgrep` and `fd-find` (Debian ships fd as `fdfind`, which the find tool accepts as a system binary) and prints both versions. `docs/ci-runners.md` and `scripts/ci-runner-workflow.test.js` describe and assert the new package list.
+- **Verification:** `scripts/ci-runner-workflow.test.js` fails against the old workflow (`package installation is confined to GitHub-hosted runners`) and passes against the new one. The pull request's own CI is the live check when it is routed to a hosted runner.
+- **Prevention/follow-up:** A new tool that tests shell out to must be added to the hosted install step and to the workflow test in the same change. Self-hosted timeouts under load remain a separate, unfixed risk: the shared runner needs fewer concurrent jobs or higher test timeouts.
+- **Reusable learning:** An intermittent CI failure can be two failures: check which runner each red run used before calling it a flake, and read the check-run annotations when `--log-failed` is empty.
+- **References:** `.github/workflows/ci.yml` (`build-check-test` hosted install step), `docs/ci-runners.md`, `scripts/ci-runner-workflow.test.js`, `packages/coding-agent/src/utils/tools-manager/constants.ts` (`systemBinaryNames`), destinationworks/p#201.
