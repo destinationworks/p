@@ -46,8 +46,8 @@ export function useTrayLogicHarness(): { evaluate: (requests: Json[]) => unknown
   beforeAll(() => {
     buildDir = fs.mkdtempSync(path.join(os.tmpdir(), "p-tray-logic-"));
     binary = path.join(buildDir, "tray-logic");
-    const sources = ["models.swift", "service_state.swift", "status_headline.swift"].map((name) =>
-      path.join(swiftDir, name),
+    const sources = ["models.swift", "service_state.swift", "service_persistence.swift", "status_headline.swift"].map(
+      (name) => path.join(swiftDir, name),
     );
     const compile = spawnSync(SWIFTC, ["-Onone", ...sources, harnessSource, "-o", binary], {
       encoding: "utf8",

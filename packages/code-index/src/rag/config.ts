@@ -68,10 +68,8 @@ export const DEFAULT_WORKSPACE_CODE_RAG_SETTINGS: WorkspaceCodeRagSettings = {
   ...DEFAULT_REMOTE_EMBEDDING_SETTINGS,
 };
 
-const BOOLEAN_KEYS = new Set<keyof WorkspaceCodeRagSettings>(
-  "enabled enableTray autoRefresh allowStaleSearch remoteBackendsAllowed".split(
-    " ",
-  ) as (keyof WorkspaceCodeRagSettings)[],
+const BOOLEAN_KEYS = new Set<string>(
+  "enabled enableTray serviceEnabled autoRefresh allowStaleSearch remoteBackendsAllowed".split(" "),
 );
 const NUMBER_KEYS = new Set<keyof WorkspaceCodeRagSettings>(
   "qdrantStartupTimeoutMs embeddingDimensions defaultLimit maxLimit maxContextCharacters maxResultCharacters searchTimeoutMs embeddingTimeoutMs embeddingStartupTimeoutMs maxEmbeddingBatchSize maxCpuThreads maxSequenceLength minSystemMemoryReserveBytes minAcceleratorMemoryReserveBytes embeddingModelParameterCount maxFileBytes defaultChunkLines maxChunkLines maxSparseVocabularyTokens preparationMaxWorkers preparationWorkerMemoryBytes preparationMemoryReserveBytes encodeBatchSize upsertBatchSize maxEncodeCharacters fullSparseRebuildChangeRatio sparseRebuildDriftRatio"

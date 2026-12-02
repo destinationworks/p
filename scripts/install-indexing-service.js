@@ -37,6 +37,7 @@ import { findCompatiblePython } from "./indexing-python-discovery.js";
 import { installAppleCoreAiRuntime, isMacOsCoreAiAvailable } from "./install-apple-coreai.js";
 import { installIndexingTray } from "./build-indexing-tray.js";
 import { computeIndexingRuntimeConfigFingerprint } from "../packages/coding-agent/dist/core/indexing-runtime-config.js";
+import { IndexingTrayManager } from "../packages/coding-agent/dist/core/indexing-tray-manager.js";
 import { computeIndexingVersion } from "../packages/coding-agent/dist/core/indexing-version.js";
 import { getQdrantAsset, getQdrantExtractionArgs, QDRANT_VERSION } from "./indexing-qdrant-assets.js";
 import { runRealSemanticSearchSmoke } from "./indexing-semantic-smoke-runner.js";
@@ -108,6 +109,7 @@ export function selectManagedBackendPids(processTable, options) {
   return [...selected];
 }
 export function renderLaunchdPlist(values) {
+  const autostart = values.serviceEnabled !== false;
   const environment = Object.entries(values.environment)
     .map(([key, value]) => `        <key>${escapeXml(key)}</key>\n        <string>${escapeXml(value)}</string>`)
     .join("\n");
@@ -129,9 +131,9 @@ export function renderLaunchdPlist(values) {
 ${environment}
     </dict>
     <key>KeepAlive</key>
-    <true/>
+    <${autostart}/>
     <key>RunAtLoad</key>
-    <true/>
+    <${autostart}/>
     <key>StandardOutPath</key>
     <string>${escapeXml(values.stdout)}</string>
     <key>StandardErrorPath</key>
@@ -162,6 +164,18 @@ StandardError=append:${escapeSystemdPath(values.stderr)}
 [Install]
 WantedBy=default.target
 `;
+}
+
+function resolvePythonAndTorch(devicePlan, indexingConfig, allowInstall) {
+  installSelectedNpuSystemRuntime(devicePlan);
+  const requiredMinor =
+    devicePlan.installAmdRyzenAi || devicePlan.installAmdPhoenixIron || devicePlan.installAppleCoreAi ? 12 : undefined;
+  const python = findCompatiblePython({ allowInstall, requiredMinor });
+  const requestedBackend =
+    indexingConfig.torchBackend && indexingConfig.torchBackend !== "auto"
+      ? indexingConfig.torchBackend
+      : devicePlan.ragDevice;
+  return { python, torchPlan: selectTorchInstallPlan({ requestedBackend }) };
 }
 
 async function main() {
@@ -208,18 +222,7 @@ async function main() {
   let torchPlan;
   while (true) {
     try {
-      installSelectedNpuSystemRuntime(devicePlan);
-      python = findCompatiblePython({
-        allowInstall: !DRY_RUN,
-        requiredMinor: devicePlan.installAmdRyzenAi || devicePlan.installAmdPhoenixIron
-          || devicePlan.installAppleCoreAi ? 12 : undefined,
-      });
-      torchPlan = selectTorchInstallPlan({
-        requestedBackend:
-          indexingConfig.torchBackend && indexingConfig.torchBackend !== "auto"
-            ? indexingConfig.torchBackend
-            : devicePlan.ragDevice,
-      });
+      ({ python, torchPlan } = resolvePythonAndTorch(devicePlan, indexingConfig, !DRY_RUN));
       break;
     } catch (error) {
       devicePlan = await promptForDeviceFallback(error, devicePlan.ragDevice, planOptions);
@@ -271,18 +274,7 @@ async function main() {
     } catch (error) {
       devicePlan = await promptForDeviceFallback(error, devicePlan.ragDevice, planOptions);
       indexingConfig = readCodeRagConfig(AGENT_DIR);
-      installSelectedNpuSystemRuntime(devicePlan);
-      python = findCompatiblePython({
-        allowInstall: true,
-        requiredMinor: devicePlan.installAmdRyzenAi || devicePlan.installAmdPhoenixIron
-          || devicePlan.installAppleCoreAi ? 12 : undefined,
-      });
-      torchPlan = selectTorchInstallPlan({
-        requestedBackend:
-          indexingConfig.torchBackend && indexingConfig.torchBackend !== "auto"
-            ? indexingConfig.torchBackend
-            : devicePlan.ragDevice,
-      });
+      ({ python, torchPlan } = resolvePythonAndTorch(devicePlan, indexingConfig, true));
     }
   }
   const values = buildServiceValues(devicePlan, venvPython);
@@ -298,8 +290,12 @@ async function main() {
     reuseApproved,
   );
 
-  if (process.platform === "darwin") await installDarwin(renderLaunchdPlist(values), values.environment, reuseApproved);
-  else await installLinux(renderSystemdUnit(values), values.environment, reuseApproved);
+  const serviceEnabled = indexingConfig.serviceEnabled !== false;
+  if (process.platform === "darwin") {
+    await installDarwin(renderLaunchdPlist({ ...values, serviceEnabled }), values.environment, reuseApproved, serviceEnabled);
+  } else {
+    await installLinux(renderSystemdUnit(values), values.environment, reuseApproved, serviceEnabled);
+  }
   console.log(`Code indexing service installed (${SERVICE_LABEL})`);
 }
 
@@ -329,7 +325,7 @@ async function installQdrant(qdrantBinary) {
   }
 }
 
-async function installDarwin(plist, environment, reuseApproved) {
+async function installDarwin(plist, environment, reuseApproved, serviceEnabled = true) {
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
   if (uid === undefined) throw new Error("Unable to determine the current user id for launchd");
   const knownDaemonPid = readStatusDaemonPid();
@@ -337,25 +333,27 @@ async function installDarwin(plist, environment, reuseApproved) {
   const plistPath = path.join(launchAgentsDir, `${SERVICE_LABEL}.plist`);
   const legacyPlistPath = path.join(launchAgentsDir, `${LEGACY_SERVICE_LABEL}.plist`);
   fs.mkdirSync(launchAgentsDir, { recursive: true });
-  if (reuseApproved) {
-    // Indexing version unchanged; update plist in place without restarting the daemon.
-    // The running daemon will continue with the same binary.
-    writeFileAtomic(plistPath, plist);
-    run("launchctl", ["bootout", `gui/${uid}/${LEGACY_SERVICE_LABEL}`], { allowFailure: true });
-    await waitForLaunchdRemoval(uid, LEGACY_SERVICE_LABEL);
-    if (fs.existsSync(legacyPlistPath)) fs.rmSync(legacyPlistPath);
-    console.log("Indexing version unchanged; skipped daemon restart.");
-    return;
-  }
   run("launchctl", ["bootout", `gui/${uid}/${LEGACY_SERVICE_LABEL}`], { allowFailure: true });
   await waitForLaunchdRemoval(uid, LEGACY_SERVICE_LABEL);
   if (fs.existsSync(legacyPlistPath)) fs.rmSync(legacyPlistPath);
+  if (reuseApproved && serviceEnabled) {
+    writeFileAtomic(plistPath, plist);
+    console.log("Indexing version unchanged; skipped daemon restart.");
+    return;
+  }
   run("launchctl", ["bootout", `gui/${uid}/${SERVICE_LABEL}`], { allowFailure: true });
   await waitForLaunchdRemoval(uid, SERVICE_LABEL);
   await stopStaleDaemons(knownDaemonPid);
   await stopStaleBackends();
   writeFileAtomic(plistPath, plist);
+  if (!serviceEnabled) {
+    run("launchctl", ["disable", `gui/${uid}/${SERVICE_LABEL}`], { allowFailure: true });
+    new IndexingTrayManager({ agentDir: AGENT_DIR }).start();
+    console.log("Code indexing service is disabled (serviceEnabled: false); updated LaunchAgent without starting daemon.");
+    return;
+  }
   await runRealSemanticSearchSmoke(environment);
+  run("launchctl", ["enable", `gui/${uid}/${SERVICE_LABEL}`], { allowFailure: true });
   run("launchctl", ["bootstrap", `gui/${uid}`, plistPath]);
   run("launchctl", ["kickstart", "-k", `gui/${uid}/${SERVICE_LABEL}`]);
 }
@@ -369,28 +367,30 @@ async function waitForLaunchdRemoval(uid, label) {
   }
 }
 
-async function installLinux(unit, environment, reuseApproved) {
+async function installLinux(unit, environment, reuseApproved, serviceEnabled = true) {
   const knownDaemonPid = readStatusDaemonPid();
   const unitDirectory = getSystemdUserUnitDirectory();
   const unitPath = path.join(unitDirectory, `${SERVICE_LABEL}.service`);
   const legacyUnitPath = path.join(unitDirectory, `${LEGACY_SERVICE_LABEL}.service`);
   fs.mkdirSync(unitDirectory, { recursive: true });
-  if (reuseApproved) {
-    // Indexing version unchanged; update unit file in place without restarting the daemon.
+  run("systemctl", ["--user", "disable", "--now", `${LEGACY_SERVICE_LABEL}.service`], { allowFailure: true });
+  if (fs.existsSync(legacyUnitPath)) fs.rmSync(legacyUnitPath);
+  if (reuseApproved && serviceEnabled) {
     writeFileAtomic(unitPath, unit);
-    run("systemctl", ["--user", "disable", "--now", `${LEGACY_SERVICE_LABEL}.service`], { allowFailure: true });
-    if (fs.existsSync(legacyUnitPath)) fs.rmSync(legacyUnitPath);
     run("systemctl", ["--user", "daemon-reload"]);
     console.log("Indexing version unchanged; skipped daemon restart.");
     return;
   }
-  run("systemctl", ["--user", "disable", "--now", `${LEGACY_SERVICE_LABEL}.service`], { allowFailure: true });
-  if (fs.existsSync(legacyUnitPath)) fs.rmSync(legacyUnitPath);
   run("systemctl", ["--user", "stop", `${SERVICE_LABEL}.service`], { allowFailure: true });
   await stopStaleDaemons(knownDaemonPid);
   await stopStaleBackends();
   writeFileAtomic(unitPath, unit);
   run("systemctl", ["--user", "daemon-reload"]);
+  if (!serviceEnabled) {
+    run("systemctl", ["--user", "disable", "--now", `${SERVICE_LABEL}.service`], { allowFailure: true });
+    console.log("Code indexing service is disabled (serviceEnabled: false); updated unit without starting daemon.");
+    return;
+  }
   await runRealSemanticSearchSmoke(environment);
   run("systemctl", ["--user", "enable", "--now", `${SERVICE_LABEL}.service`]);
   run("systemctl", ["--user", "is-active", "--quiet", `${SERVICE_LABEL}.service`]);

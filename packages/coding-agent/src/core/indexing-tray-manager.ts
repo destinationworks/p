@@ -1,11 +1,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "../config.ts";
 import {
   isTrayLaunchdJobRunning,
   type LaunchctlRunner,
+  removeUserLaunchAgentPlist,
   renderTrayLaunchdPlist,
   runLaunchctl,
   startTrayLaunchdJob,
@@ -16,6 +18,7 @@ import {
 
 export interface IndexingTrayManagerOptions {
   agentDir?: string;
+  homeDir?: string;
   platform?: NodeJS.Platform;
   spawnProcess?: (command: string, args: string[], options: Record<string, unknown>) => ChildProcess;
   /** macOS: runs `launchctl` for the tray's launchd job. */
@@ -119,6 +122,7 @@ export function resolveTrayCommand(
  */
 export class IndexingTrayManager implements IndexingTrayService {
   private readonly agentDir: string;
+  private readonly homeDir: string;
   private readonly platform: NodeJS.Platform;
   private readonly spawnProcess: (command: string, args: string[], options: Record<string, unknown>) => ChildProcess;
   private readonly runLaunchctl: LaunchctlRunner;
@@ -130,6 +134,7 @@ export class IndexingTrayManager implements IndexingTrayService {
 
   constructor(options: IndexingTrayManagerOptions = {}) {
     this.agentDir = options.agentDir ?? getAgentDir();
+    this.homeDir = options.homeDir ?? os.homedir();
     this.platform = options.platform ?? process.platform;
     this.spawnProcess = options.spawnProcess ?? ((cmd, args, opts) => spawn(cmd, args, opts));
     this.runLaunchctl = options.runLaunchctl ?? runLaunchctl;
@@ -179,6 +184,13 @@ export class IndexingTrayManager implements IndexingTrayService {
   stop(): void {
     if (this.platform === "darwin") {
       this.launchdStartedAt = undefined;
+      if (!isTrayEnabled(this.agentDir)) {
+        try {
+          removeUserLaunchAgentPlist(this.launchdJob, this.homeDir);
+        } catch {
+          // Best-effort LaunchAgent cleanup must not block stopping the running tray.
+        }
+      }
       // A signal, not `bootout`: during a tray-initiated service Stop the tray ignores SIGTERM,
       // which a bootout would escalate to SIGKILL.
       this.runLaunchctl(["kill", "TERM", this.launchdJob.target]);
@@ -202,7 +214,7 @@ export class IndexingTrayManager implements IndexingTrayService {
       // Hashed before any launchctl call, so an unreadable binary leaves a running tray alone.
       const digest = trayBinaryDigest(plan.command);
       const plist = renderTrayLaunchdPlist(job.label, [plan.command, ...plan.args], this.agentDir, digest);
-      started = startTrayLaunchdJob(job, plist, this.runLaunchctl);
+      started = startTrayLaunchdJob(job, plist, this.runLaunchctl, undefined, this.homeDir);
     } catch {
       // An unreadable tray binary or an unwritable agent directory: report no tray and retry at
       // the next call.

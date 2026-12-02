@@ -1,9 +1,11 @@
+import CommonCrypto
 import Foundation
 
 // Pure decision logic for the service toggle. Foundation only, no I/O, so it can be
 // compiled and exercised by the unit harness without AppKit or launchd.
 
 let indexingServiceLabel = "com.dst.p.code-index"
+let trayLaunchdLabelPrefix = "com.dst.p.code-index-tray"
 
 enum ServiceState: Equatable {
     /// Not probed yet, or launchctl did not answer in time.
@@ -31,8 +33,46 @@ func servicePlistPath(home: String) -> String {
     return home + "/Library/LaunchAgents/" + indexingServiceLabel + ".plist"
 }
 
+func trayLaunchdLabel(agentDir: String) -> String {
+    let resolved = URL(fileURLWithPath: agentDir).standardizedFileURL.path
+    let bytes = Array(resolved.utf8)
+    var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+    bytes.withUnsafeBytes { buffer in
+        _ = CC_SHA256(buffer.baseAddress, CC_LONG(bytes.count), &digest)
+    }
+    let scope = digest.prefix(6).map { String(format: "%02x", $0) }.joined()
+    return trayLaunchdLabelPrefix + "." + scope
+}
+
+func updateServicePlistAutostartData(plistData: Data, enabled: Bool) -> Data? {
+    guard var plist = (try? PropertyListSerialization.propertyList(
+        from: plistData, options: [.mutableContainersAndLeaves], format: nil)) as? [String: Any] else {
+        return nil
+    }
+    plist["RunAtLoad"] = enabled
+    plist["KeepAlive"] = enabled
+    return try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+}
+
+func updateServicePlistAutostart(plistXml: String, enabled: Bool) -> String {
+    guard let data = plistXml.data(using: .utf8),
+          let updatedData = updateServicePlistAutostartData(plistData: data, enabled: enabled),
+          let output = String(data: updatedData, encoding: .utf8) else {
+        return plistXml
+    }
+    return output
+}
+
 func launchctlPrintArguments(uid: UInt32) -> [String] {
     return ["print", "gui/\(uid)/" + indexingServiceLabel]
+}
+
+func launchctlDisableArguments(uid: UInt32) -> [String] {
+    return ["disable", "gui/\(uid)/" + indexingServiceLabel]
+}
+
+func launchctlEnableArguments(uid: UInt32) -> [String] {
+    return ["enable", "gui/\(uid)/" + indexingServiceLabel]
 }
 
 func launchctlArguments(for operation: ServiceOperation, uid: UInt32, plistPath: String) -> [String] {

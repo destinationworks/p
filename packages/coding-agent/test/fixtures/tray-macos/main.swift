@@ -46,8 +46,49 @@ func handle(_ request: [String: Any]) -> Any {
             for: operation, uid: UInt32(request["uid"] as? Int ?? 0), plistPath: request["plistPath"] as? String ?? "")
     case "printArgs":
         return launchctlPrintArguments(uid: UInt32(request["uid"] as? Int ?? 0))
+    case "disableArgs":
+        return launchctlDisableArguments(uid: UInt32(request["uid"] as? Int ?? 0))
+    case "enableArgs":
+        return launchctlEnableArguments(uid: UInt32(request["uid"] as? Int ?? 0))
     case "plistPath":
         return servicePlistPath(home: request["home"] as? String ?? "")
+    case "trayLabel":
+        return trayLaunchdLabel(agentDir: request["agentDir"] as? String ?? "")
+    case "plistAutostart":
+        return updateServicePlistAutostart(
+            plistXml: request["plistXml"] as? String ?? "",
+            enabled: request["enabled"] as? Bool ?? false)
+    case "persistIsTrayEnabled":
+        return ServicePersistence.isTrayEnabled(agentDir: request["agentDir"] as? String ?? "")
+    case "persistReadServiceEnabled":
+        return ServicePersistence.readServiceEnabled(agentDir: request["agentDir"] as? String ?? "") ?? NSNull()
+    case "persistSetServiceEnabled":
+        let enabled = request["enabled"] as? Bool
+        ServicePersistence.setServiceEnabled(enabled, agentDir: request["agentDir"] as? String ?? "")
+        return true
+    case "persistUpdatePlistFile":
+        ServicePersistence.updatePlistAutostart(
+            enabled: request["enabled"] as? Bool ?? false,
+            plistPath: request["plistPath"] as? String ?? "")
+        return true
+    case "persistMarkStopped":
+        ServicePersistence.markServiceStoppedInStatus(agentDir: request["agentDir"] as? String ?? "")
+        return true
+    case "persistSyncTray":
+        ServicePersistence.syncTrayLaunchAgentPlist(
+            agentDir: request["agentDir"] as? String ?? "",
+            home: request["home"] as? String ?? "")
+        return true
+    case "persistRemoveTray":
+        ServicePersistence.removeTrayLaunchAgentPlists(
+            agentDir: request["agentDir"] as? String ?? "",
+            home: request["home"] as? String ?? "")
+        return true
+    case "persistDisableTray":
+        ServicePersistence.disableTrayIcon(
+            agentDir: request["agentDir"] as? String ?? "",
+            home: request["home"] as? String ?? "")
+        return true
     case "probe":
         let code = (request["exitCode"] as? Int).map { Int32($0) }
         return serviceStateName(serviceState(fromProbeExitCode: code))
