@@ -23,6 +23,7 @@ import type {
 import { QdrantVectorStore } from "../vector-store.ts";
 import { hashText } from "./helpers.ts";
 import * as filePreparationDelegates from "./workspacecoderagservice-methods/file-preparation.ts";
+import * as freshnessCheckDelegates from "./workspacecoderagservice-methods/freshness-check.ts";
 import * as incrementalRefreshDelegates from "./workspacecoderagservice-methods/incremental-refresh.ts";
 import * as lifecycleDelegates from "./workspacecoderagservice-methods/lifecycle.ts";
 import * as rebuildDelegates from "./workspacecoderagservice-methods/rebuild.ts";
@@ -165,6 +166,7 @@ export class WorkspaceCodeRagService implements CodeRagService {
 type WorkspaceCodeRagServiceMethods = DelegatedMethods<
   WorkspaceCodeRagService,
   typeof filePreparationDelegates &
+    typeof freshnessCheckDelegates &
     typeof incrementalRefreshDelegates &
     typeof lifecycleDelegates &
     typeof rebuildDelegates &
@@ -178,6 +180,7 @@ export interface WorkspaceCodeRagService extends WorkspaceCodeRagServiceMethods 
 
 installDelegatedMethods(WorkspaceCodeRagService.prototype, [
   filePreparationDelegates,
+  freshnessCheckDelegates,
   incrementalRefreshDelegates,
   lifecycleDelegates,
   rebuildDelegates,
