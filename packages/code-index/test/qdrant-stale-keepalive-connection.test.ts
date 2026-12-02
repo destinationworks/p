@@ -195,10 +195,13 @@ describe("Qdrant transport failures that are not retried", () => {
   it("does not retry a request that timed out", async () => {
     const server = await startKeepAliveServer();
     server.mode = "hang";
-    const client = new FetchQdrantRestClient({ url: server.url, timeoutMs: 50 });
+    const { fetchImpl, failedAttemptCodes } = recordingFetch();
+    const client = new FetchQdrantRestClient({ url: server.url, timeoutMs: 50, fetch: fetchImpl });
 
     await expect(client.collectionExists("collection")).rejects.toThrow(/exists failed: .*timeout/i);
-    expect(server.requests).toHaveLength(1);
+    // Under heavy load the deadline can pass before the request reaches the server, so count client attempts.
+    expect(failedAttemptCodes).toHaveLength(1);
+    expect(server.requests.length).toBeLessThanOrEqual(1);
   });
 
   it("does not send a request when the caller cancelled before invocation", async () => {
