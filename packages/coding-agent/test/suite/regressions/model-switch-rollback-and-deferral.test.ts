@@ -78,43 +78,103 @@ describe("model switch rollback, deferred-refresh failure and turn boundaries", 
     expect(currentInputHash()).not.toBe(initialHash);
   });
 
-  it("keeps a failed deferred refresh pending, reports it on the next prompt, and retries it after that", async () => {
-    let failFaux2 = true;
-    const { harness, compiledModels, currentInputHash } = await setup({
+  it("starts a queued switch only after the switch ahead of it failed and rolled back", async () => {
+    const compileStarted = deferred();
+    const releaseCompile = deferred();
+    const selections: string[] = [];
+    const { harness, compiledModels, currentInputHash, modelRefreshSupersessions } = await setup({
+      onCompileStart: async (modelId) => {
+        if (modelId !== "faux-2") return;
+        compileStarted.resolve();
+        await releaseCompile.promise;
+      },
+      extensionFactories: [
+        (p) => p.on("model_select", (event) => void selections.push(`${event.previousModel?.id}->${event.model.id}`)),
+      ],
+    });
+    let failedSupersessions = 0;
+    const appendCustomEntry = harness.sessionManager.appendCustomEntry.bind(harness.sessionManager);
+    vi.spyOn(harness.sessionManager, "appendCustomEntry").mockImplementation((type, data) => {
+      if (type === PROJECT_RULE_SUPERSESSION_CUSTOM_TYPE && failedSupersessions === 0) {
+        failedSupersessions += 1;
+        throw new Error("session log unavailable");
+      }
+      return appendCustomEntry(type, data);
+    });
+
+    const failingSwitch = harness.session.setModel(harness.getModel("faux-2")!);
+    await compileStarted.promise;
+    const queuedSwitch = harness.session.setModel(harness.getModel("faux-3")!);
+    releaseCompile.resolve();
+    await expect(failingSwitch).rejects.toThrow("session log unavailable");
+    await queuedSwitch;
+
+    // The queued switch ran from the rolled-back faux-1, so the rollback could not undo it.
+    expect(harness.session.model?.id).toBe("faux-3");
+    expect(compiledModels).toEqual(["faux-1", "faux-2", "faux-3"]);
+    expect(modelChanges(harness)).toEqual(["faux-3"]);
+    expect(selections).toEqual(["faux-1->faux-3"]);
+    expect(modelRefreshSupersessions()).toEqual([currentInputHash()]);
+    expect(harness.session.systemPrompt).toContain(currentInputHash());
+  });
+
+  it("keeps a failed deferred refresh pending and atomic, keeps a waiting custom message, and retries", async () => {
+    let failFaux2 = false;
+    const { harness, compiledModels, currentInputHash, modelRefreshSupersessions } = await setup({
       refreshFailure: (modelId) =>
         failFaux2 && modelId === "faux-2" ? new Error("compile store unavailable") : undefined,
     });
     const initialHash = currentInputHash();
-    let recoveredRequestPrompt = "";
+    let recoveredRequest: { systemPrompt: string; userTexts: string[] } | undefined;
     harness.setResponses([
       async () => {
         await harness.session.setModel(harness.getModel("faux-2")!);
         return fauxAssistantMessage("switched mid-turn");
       },
       (context) => {
-        recoveredRequestPrompt = context.systemPrompt ?? "";
+        recoveredRequest = { systemPrompt: context.systemPrompt ?? "", userTexts: userTexts(context.messages) };
         return fauxAssistantMessage("recovered");
       },
     ]);
-
-    // The turn itself succeeds; its post-turn refresh fails and stays pending.
     await harness.session.prompt("Answer concisely");
     expect(harness.session.model?.id).toBe("faux-2");
     expect(harness.session._pendingModelProjectInstructionRefresh).toBe(true);
-    expect(currentInputHash()).toBe(initialHash);
 
-    // The next prompt retries the refresh first and fails before any request is sent.
+    // The next prompt runs the deferred refresh first and fails before any request is sent.
+    failFaux2 = true;
     await expect(harness.session.prompt("Try again")).rejects.toThrow("compile store unavailable");
     expect(harness.getPendingResponseCount()).toBe(1);
     expect(harness.session._pendingModelProjectInstructionRefresh).toBe(true);
 
+    // A failure after the compile replaced the instructions is rolled back, and the waiting message is kept.
     failFaux2 = false;
+    const appendCustomEntry = harness.sessionManager.appendCustomEntry.bind(harness.sessionManager);
+    const append = vi.spyOn(harness.sessionManager, "appendCustomEntry").mockImplementationOnce((type, data) => {
+      if (type === PROJECT_RULE_SUPERSESSION_CUSTOM_TYPE) throw new Error("session log unavailable");
+      return appendCustomEntry(type, data);
+    });
+    await expect(
+      harness.session.sendCustomMessage(
+        { customType: "note", content: "remember this", display: true },
+        { triggerTurn: true },
+      ),
+    ).rejects.toThrow("session log unavailable");
+    append.mockRestore();
+    expect(compiledModels).toEqual(["faux-1", "faux-2"]);
+    expect(currentInputHash()).toBe(initialHash);
+    expect(harness.session.systemPrompt).toContain(initialHash);
+    expect(harness.session._pendingModelProjectInstructionRefresh).toBe(true);
+    expect(harness.getPendingResponseCount()).toBe(1);
+    expect(JSON.stringify(harness.session.messages)).toContain("remember this");
+
     await harness.session.prompt("Try once more");
     expectNoFailedResponseSteps(harness);
     expect(harness.session._pendingModelProjectInstructionRefresh).toBe(false);
-    expect(compiledModels).toEqual(["faux-1", "faux-2"]);
-    expect(currentInputHash()).not.toBe(initialHash);
-    expect(recoveredRequestPrompt).toContain(currentInputHash());
+    const recoveredHash = currentInputHash();
+    expect(recoveredHash).not.toBe(initialHash);
+    expect(modelRefreshSupersessions()).toEqual([recoveredHash]);
+    expect(recoveredRequest?.systemPrompt).toContain(recoveredHash);
+    expect(recoveredRequest?.userTexts).toContain("remember this");
   });
 
   it("defers a switch made while the prompt is being prepared, after its rule gate was captured", async () => {
@@ -145,9 +205,9 @@ describe("model switch rollback, deferred-refresh failure and turn boundaries", 
     expect(gateAfterSwitch).toBe(gateAtSwitch);
     expect(request).toMatchObject({ model: "faux-2", compiles: 1 });
     expect(request?.systemPrompt).toContain(initialHash);
-    expect(compiledModels).toEqual(["faux-1", "faux-2"]);
-    expect(currentInputHash()).not.toBe(initialHash);
-    expect(session._pendingModelProjectInstructionRefresh).toBe(false);
+    expect(compiledModels).toEqual(["faux-1"]);
+    expect(currentInputHash()).toBe(initialHash);
+    expect(session._pendingModelProjectInstructionRefresh).toBe(true);
   });
 
   it("queues a prompt or a triggerTurn custom message into a turn that started while it waited for a switch", async () => {

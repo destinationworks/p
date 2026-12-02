@@ -51,7 +51,7 @@ describe("model switch prompt preservation and compiler serialization", () => {
     expectNoFailedResponseSteps(harness);
   });
 
-  it("defers the compile and keeps the turn's prompt and rule gate when switching models mid-turn", async () => {
+  it("defers the compile to the next turn and keeps the turn's prompt and rule gate when switching mid-turn", async () => {
     let noopExecuted = 0;
     const noopTool: AgentTool = {
       name: "noop",
@@ -84,6 +84,10 @@ describe("model switch prompt preservation and compiler serialization", () => {
         requests.push({ model: model.id, systemPrompt: context.systemPrompt ?? "", compiles: compiledModels.length });
         return fauxAssistantMessage("done");
       },
+      (context, _opts, _state, model) => {
+        requests.push({ model: model.id, systemPrompt: context.systemPrompt ?? "", compiles: compiledModels.length });
+        return fauxAssistantMessage("next turn done");
+      },
     ]);
 
     await harness.session.prompt("Answer concisely");
@@ -93,7 +97,7 @@ describe("model switch prompt preservation and compiler serialization", () => {
     expect(requests.map((request) => request.model)).toEqual(["faux-1", "faux-2"]);
     // No compile ran during the turn, and both requests carried the turn's original instructions.
     expect(requests.map((request) => request.compiles)).toEqual([1, 1]);
-    for (const request of requests) {
+    for (const request of requests.slice(0, 2)) {
       expect(request.systemPrompt).toContain(initialHash);
       expectRuntimeSections(request.systemPrompt);
     }
@@ -102,13 +106,22 @@ describe("model switch prompt preservation and compiler serialization", () => {
     expect(sessionPromptAfterSwitch).toContain(initialHash);
     expectRuntimeSections(sessionPromptAfterSwitch);
 
-    // The deferred compile ran once the turn ended, for the new model.
-    const postTurnHash = currentInputHash();
-    expect(postTurnHash).not.toBe(initialHash);
+    // The compile stays deferred after the turn, so prompt() resolves without paying for it.
+    expect(compiledModels).toEqual(["faux-1"]);
+    expect(currentInputHash()).toBe(initialHash);
+    expect(harness.session._pendingModelProjectInstructionRefresh).toBe(true);
+
+    // The next turn compiles for the new model before its first request.
+    await harness.session.prompt("Continue");
+    expectNoFailedResponseSteps(harness);
+    const nextTurnHash = currentInputHash();
+    expect(nextTurnHash).not.toBe(initialHash);
     expect(compiledModels).toEqual(["faux-1", "faux-2"]);
-    expect(modelRefreshSupersessions()).toEqual([postTurnHash]);
-    expect(harness.session.systemPrompt).toContain(postTurnHash);
-    expectRuntimeSections(harness.session.systemPrompt);
+    expect(requests[2]).toMatchObject({ model: "faux-2", compiles: 2 });
+    expect(requests[2].systemPrompt).toContain(nextTurnHash);
+    expect(requests[2].systemPrompt).not.toContain(initialHash);
+    expectRuntimeSections(requests[2].systemPrompt);
+    expect(modelRefreshSupersessions()).toEqual([nextTurnHash]);
     expect(harness.session._pendingModelProjectInstructionRefresh).toBe(false);
   });
 
@@ -194,6 +207,7 @@ describe("model switch prompt preservation and compiler serialization", () => {
     expect(compiledModels).toEqual(["faux-1", "faux-2", "faux-3"]);
     expect(getMaxConcurrentCompiles()).toBe(1);
     expect(events).toEqual(["compile:faux-2:start", "compile:faux-2:end", "custom-turn:faux-3"]);
+    expect(modelRefreshSupersessions()).toHaveLength(2);
     const [faux2Hash, faux3Hash] = modelRefreshSupersessions();
     expect(new Set([initialHash, faux2Hash, faux3Hash]).size).toBe(3);
     expect(currentInputHash()).toBe(faux3Hash);

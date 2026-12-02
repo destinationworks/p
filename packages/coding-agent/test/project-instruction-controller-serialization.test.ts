@@ -22,6 +22,7 @@ function createControllerFixture(options: ControllerFixtureOptions = {}) {
   /** The fixture's current identity each time the compiler actually ran (cache misses only). */
   const compiledIdentities: string[] = [];
   const identityResolutions: string[] = [];
+  const selectedIdentities: Array<string | undefined> = [];
   const compiler: ProjectInstructionCompiler = async (request, compileOptions) => {
     const compiledFor = identity;
     compiledIdentities.push(compiledFor);
@@ -45,12 +46,14 @@ function createControllerFixture(options: ControllerFixtureOptions = {}) {
       identityResolutions.push(identity);
       return identity;
     },
+    onCompilerIdentitySelected: (selected) => void selectedIdentities.push(selected),
     compiler,
   });
   return {
     controller,
     compiledIdentities,
     identityResolutions,
+    selectedIdentities,
     getMaxInFlight: () => maxInFlight,
     setIdentity: (next: string) => {
       identity = next;
@@ -135,15 +138,18 @@ describe("project instruction controller refresh serialization", () => {
 
   it("leaves an abort after the refresh took its turn to the compile, which settles as a fallback", async () => {
     const abortController = new AbortController();
+    let compileSawAbort: boolean | undefined;
     const fixture = createControllerFixture({
       onCompile: async (identity, signal) => {
         if (identity !== "model-a") return;
         abortController.abort(new Error("cancelled during compile"));
-        await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
+        // Recorded, not asserted: a throw here would only turn into a compile failure.
+        compileSawAbort = signal?.aborted;
       },
     });
 
     const aborted = await fixture.controller.refresh({ signal: abortController.signal });
+    expect(compileSawAbort).toBe(true);
     expect(aborted.manifest.mode).toBe("fallback");
     expect(fixture.controller.state.current).toBe(aborted);
 
@@ -153,7 +159,7 @@ describe("project instruction controller refresh serialization", () => {
     expect(fixture.compiledIdentities).toEqual(["model-a", "model-b"]);
   });
 
-  it("preserves the identity of the last resolution, even when that refresh failed afterwards", async () => {
+  it("preserves the identity that produced the current state, not the last one resolved", async () => {
     let failSourceRead = false;
     const fixture = createControllerFixture({
       failNextSourceRead: () => {
@@ -163,25 +169,29 @@ describe("project instruction controller refresh serialization", () => {
       },
     });
 
-    // Nothing resolved yet: a preserving refresh has no identity to keep and resolves the current one.
-    await fixture.controller.refresh({ preserveCompilerIdentity: true });
+    // Nothing compiled yet: a preserving refresh has no identity to keep and resolves the current one.
+    const first = await fixture.controller.refresh({ preserveCompilerIdentity: true });
     expect(fixture.identityResolutions).toEqual(["model-a"]);
     expect(fixture.compiledIdentities).toEqual(["model-a"]);
 
+    // A refresh that fails after resolving "model-b" leaves model-a's instructions, and their identity, in use.
     fixture.setIdentity("model-b");
     failSourceRead = true;
     await expect(fixture.controller.refresh()).rejects.toThrow("source read failed");
-    expect(fixture.identityResolutions).toEqual(["model-a", "model-b"]);
+    const afterFailure = await fixture.controller.refresh({ preserveCompilerIdentity: true });
+    expect(afterFailure.manifest.inputHash).toBe(first.manifest.inputHash);
+    expect(fixture.compiledIdentities).toEqual(["model-a"]);
 
-    // The session compiler latched model-b when "model-b" was resolved, so the preserved identity must be model-b
-    // too. Keeping "model-a" would hit model-a's cache entry while the latched compiler model is model-b.
+    // A caller that rolls back to an earlier result (as a failed model switch does) restores its identity too.
+    const second = await fixture.controller.refresh();
+    expect(second.manifest.inputHash).not.toBe(first.manifest.inputHash);
+    fixture.controller.state.current = first;
     fixture.setIdentity("model-c");
-    await fixture.controller.refresh({ preserveCompilerIdentity: true });
-    expect(fixture.identityResolutions).toEqual(["model-a", "model-b"]);
-    expect(fixture.compiledIdentities).toHaveLength(2);
-    // That compile was cached under "model-b": resolving model-b now is a cache hit.
-    fixture.setIdentity("model-b");
-    await fixture.controller.refresh();
-    expect(fixture.compiledIdentities).toHaveLength(2);
+    const afterRollback = await fixture.controller.refresh({ preserveCompilerIdentity: true });
+    expect(afterRollback.manifest.inputHash).toBe(first.manifest.inputHash);
+
+    expect(fixture.identityResolutions).toEqual(["model-a", "model-b", "model-b"]);
+    expect(fixture.selectedIdentities).toEqual(["model-a", "model-b", "model-a", "model-b", "model-a"]);
+    expect(fixture.compiledIdentities).toEqual(["model-a", "model-b"]);
   });
 });

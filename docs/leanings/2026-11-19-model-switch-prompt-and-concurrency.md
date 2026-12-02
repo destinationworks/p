@@ -21,16 +21,27 @@
       - A `triggerTurn` custom message and a prompt that waited for a switch did not re-check `isStreaming` before starting a run.
       - Several tests asserted inside faux response steps and proved nothing (see [the faux assertion learning](2026-12-02-faux-response-step-assertions-are-swallowed.md)).
   - **Attempt:** Mark the whole captured-turn section of `prompt()` active, and latch the identity when it is resolved. Re-check streaming after waiting for a switch. Delete the unreachable non-compiled branches, and rework the tests.
+    - **Outcome:** Partial
+    - **Why:** A second review found three problems with this:
+      - Latching on resolution still drifts. An idle switch rolled back after a successful compile restored `state.current` but kept the newer identity, so a later preserved refresh compiled under the identity of instructions no longer in use and blocked the turn's mutating tools.
+      - Compiling eagerly when a turn ended made `prompt()` wait for a full compile, which also cost print mode an unused compiler call.
+      - A failed flush could drop a waiting custom message, or leave partly applied state with the pending flag already cleared.
+  - **Attempt:** Have the controller preserve the identity that produced `state.current` (a `WeakMap` keyed by the prepared result) and report every selected identity, so the session compiler uses that identity's model. Defer the refresh to the start of the next turn, not to the end of the current one. Make the refresh atomic, and keep a custom message whose turn cannot start.
     - **Outcome:** Worked
-    - **Why:** Every path that captures routes, the gate and the system prompt now defers switches until the agent finishes. Compiler identity and compiler model always come from the same resolution. A caller that waited joins a turn that started in the meantime instead of starting a second, conflicting run.
+    - **Why:**
+      - Every path that captures routes, the gate and the system prompt defers switches until the agent finishes.
+      - The preserved identity, the cache key and the compiling model always describe the instructions in use, including after a rollback.
+      - `prompt()` resolves when the agent finishes, and the next turn pays for the compile.
+      - A failed refresh leaves session state as it was and stays pending.
+      - A caller that waited joins a turn that started in the meantime instead of starting a second, conflicting run.
 - **Root cause:** Model switches were not serialized. They did not preserve the runtime prompt, did not defer to the active turn, did not keep the compiler identity and model bound together, and emitted their event inside the critical section.
 - **Resolution:**
   - Extracted `packages/coding-agent/src/core/agent-session/model-switch-project-instructions.ts`.
   - Serialized `createProjectInstructionController().refresh()`, with abort while queued.
-  - Latched `lastCompilerIdentity` on resolution in `controller.ts`, and `lastCompilerModel` in `session-controller.ts`.
+  - `controller.ts` maps each prepared result to its compiler identity, preserves the identity of `state.current`, and reports each selected identity through `onCompilerIdentitySelected`. `session-controller.ts` keeps an identity-to-model map and compiles with the selected identity's model.
   - Split `prompt()` into preparation (through `before_agent_start` and any pending switch) and a captured turn wrapped in `trackActivePromptTurn`.
   - Emit `model_select` after the switch lock is released.
-  - A failed deferred refresh stays pending: the next prompt retries it and reports the error. An idle switch that fails is rolled back completely.
+  - A refresh deferred by a mid-turn switch runs when the next `prompt()` or `triggerTurn` custom message starts. It is atomic: a failure restores session state, stays pending and is reported to that caller, which keeps its custom message in context. An idle switch that fails is rolled back completely. `reload()` clears the pending flag right after its own refresh.
 - **Verification:**
   - Focused suites:
     - `model-switch-prompt-and-concurrency.test.ts`
@@ -39,11 +50,16 @@
     - `project-instruction-controller-serialization.test.ts`
   - Mutation checks for each reviewed fix.
   - `npm run check`, plus `./test.sh test:coverage` with `scripts/check-changed-coverage.js`.
-- **Prevention/follow-up:** Route system-prompt rebuilds caused by model or tool changes through `applyBaseSystemPromptPreservingRuntime`. A new path that captures turn state must run inside `trackActivePromptTurn`. `extendResourcesFromExtensions` still assigns `_baseSystemPrompt` directly. It runs only at startup and reload, when no runtime sections exist.
+- **Prevention/follow-up:**
+  - Route system-prompt rebuilds caused by model or tool changes through `applyBaseSystemPromptPreservingRuntime`.
+  - A new path that captures turn state must run inside `trackActivePromptTurn`.
+  - `extendResourcesFromExtensions` still assigns `_baseSystemPrompt` directly. It runs only at startup and reload, when no runtime sections exist.
+  - Open, pre-existing: the streaming checks in `prompt()` and `sendCustomMessage` test `isStreaming`, not the active-turn depth. A prompt that arrives while another prompt is still preparing, or during a retry backoff, can still start a second run, which fails with "Agent is already processing".
 - **Reusable learning:**
   - Serialize model switches, but emit their events outside the lock.
   - Mark a turn active from the moment it captures prompt state, not only while the agent streams.
-  - Latch every half of a cache key from the same resolution.
+  - Bind every half of a cache key to the state actually in use, keyed by the result object so rollbacks carry it along, not to the last attempt.
+  - Defer the work a turn must not see to the start of the next turn rather than the end of this one.
   - Re-append active runtime prompt sections whenever the base system prompt is rebuilt.
 - **References:**
   - `packages/coding-agent/src/core/agent-session/model-switch-project-instructions.ts`

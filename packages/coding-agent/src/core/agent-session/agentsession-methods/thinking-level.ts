@@ -155,29 +155,36 @@ export async function do_sendCustomMessage<T = unknown>(
     details: message.details,
     timestamp: Date.now(),
   } satisfies CustomMessage<T>;
+  const recordWithoutTurn = () => {
+    self.agent.state.messages.push(appMessage);
+    self.sessionManager.appendCustomMessageEntry(message.customType, message.content, message.display, message.details);
+    self._emit({ type: "message_start", message: appMessage });
+    self._emit({ type: "message_end", message: appMessage });
+  };
   if (options?.deliverAs === "nextTurn") {
     self._pendingNextTurnMessages.push(appMessage);
     return;
   }
   if (options?.triggerTurn && !self.isStreaming) {
     await awaitPendingModelSwitch(self);
-    await flushPendingModelProjectInstructionRefresh(self);
+    try {
+      await flushPendingModelProjectInstructionRefresh(self);
+    } catch (error) {
+      // The turn cannot start, but the message must not be lost: keep it in context for the next turn.
+      recordWithoutTurn();
+      throw error;
+    }
     // A turn may have started while this message waited for the switch; queue into it instead.
     if (!self.isStreaming) {
       await trackActivePromptTurn(self, () => self._runAgentPrompt(appMessage));
       return;
     }
   }
-  if (self.isStreaming) {
-    if (options?.deliverAs === "followUp") {
-      self.agent.followUp(appMessage);
-    } else {
-      self.agent.steer(appMessage);
-    }
+  if (!self.isStreaming) {
+    recordWithoutTurn();
+  } else if (options?.deliverAs === "followUp") {
+    self.agent.followUp(appMessage);
   } else {
-    self.agent.state.messages.push(appMessage);
-    self.sessionManager.appendCustomMessageEntry(message.customType, message.content, message.display, message.details);
-    self._emit({ type: "message_start", message: appMessage });
-    self._emit({ type: "message_end", message: appMessage });
+    self.agent.steer(appMessage);
   }
 }

@@ -15,6 +15,8 @@ interface CreateProjectInstructionControllerOptions {
   getSkills(): Skill[];
   compiler?: ProjectInstructionCompiler;
   getCompilerIdentity?(): string;
+  /** Called with the identity a refresh compiles under, just before it compiles, preserved or freshly resolved. */
+  onCompilerIdentitySelected?(identity: string | undefined): void;
   compilerFailureBackoffMs?: number;
 }
 
@@ -63,7 +65,8 @@ export function createProjectInstructionController(
 ): ProjectInstructionController {
   const state = createProjectInstructionState();
   let refreshChain: Promise<void> = Promise.resolve();
-  let lastCompilerIdentity: string | undefined;
+  // Keyed by result object, so a caller that restores an earlier `state.current` also restores its identity.
+  const identityByPrepared = new WeakMap<PreparedProjectInstructions, string | undefined>();
 
   return {
     state,
@@ -77,13 +80,14 @@ export function createProjectInstructionController(
 
       try {
         await waitForRefreshTurn(previous, refreshOptions?.signal);
+        // Preserving keeps the identity that produced the current state, not the last one resolved: a refresh that
+        // failed, or a result its caller rolled back, must not change the identity of the instructions in use.
+        const current = state.current;
         const compilerIdentity =
-          refreshOptions?.preserveCompilerIdentity && lastCompilerIdentity !== undefined
-            ? lastCompilerIdentity
+          refreshOptions?.preserveCompilerIdentity && current && identityByPrepared.has(current)
+            ? identityByPrepared.get(current)
             : options.getCompilerIdentity?.();
-        // Latch on resolution, not on success: a session compiler latches its model when the identity is
-        // resolved, so a refresh that later fails must not leave the two pointing at different models.
-        lastCompilerIdentity = compilerIdentity;
+        options.onCompilerIdentitySelected?.(compilerIdentity);
         const prepared = await prepareProjectInstructions({
           cwd: options.cwd,
           cacheDir: options.cacheDir,
@@ -95,6 +99,7 @@ export function createProjectInstructionController(
           deadlineSeconds: refreshOptions?.deadlineSeconds,
           signal: refreshOptions?.signal,
         });
+        identityByPrepared.set(prepared, compilerIdentity);
         state.current = prepared;
         return prepared;
       } finally {

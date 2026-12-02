@@ -32,11 +32,14 @@ export async function createSessionProjectInstructionController(
   options: CreateSessionProjectInstructionControllerOptions,
 ): Promise<ProjectInstructionController> {
   assertValidProjectInstructionStartupDeadline(options.startupDeadlineSeconds);
-  let lastCompilerModel: Model<Api> | undefined;
+  // The default compiler must compile with the model of the identity the controller selected, which differs from
+  // the session model while a refresh preserves the identity of the instructions in use after a model switch.
+  const modelsByIdentity = new Map<string | undefined, Model<Api>>();
+  let selectedCompilerModel: Model<Api> | undefined;
   const compiler =
     options.compiler ??
     (async (request, compileOptions) => {
-      const model = options.compilerModel ?? lastCompilerModel ?? options.getModel();
+      const model = options.compilerModel ?? selectedCompilerModel ?? options.getModel();
       if (!model) throw new Error("No model is available to compile project instructions");
       const auth = await options.modelRegistry.getApiKeyAndHeaders(model);
       if (compileOptions?.signal?.aborted) {
@@ -62,14 +65,17 @@ export async function createSessionProjectInstructionController(
     getCompilerIdentity: () => {
       if (options.compiler) return customCompilerIdentity;
       const model = options.compilerModel ?? options.getModel();
-      lastCompilerModel = model;
-      return model
-        ? buildProjectInstructionCompilerModelIdentity(
-            model,
-            DEFAULT_MODEL_COMPILER_CONTRACT_REVISION,
-            options.thinkingLevel,
-          )
-        : "no-model";
+      if (!model) return "no-model";
+      const identity = buildProjectInstructionCompilerModelIdentity(
+        model,
+        DEFAULT_MODEL_COMPILER_CONTRACT_REVISION,
+        options.thinkingLevel,
+      );
+      modelsByIdentity.set(identity, model);
+      return identity;
+    },
+    onCompilerIdentitySelected: (identity) => {
+      selectedCompilerModel = modelsByIdentity.get(identity);
     },
     compilerFailureBackoffMs: options.compiler ? undefined : DEFAULT_COMPILER_FAILURE_BACKOFF_MS,
   });

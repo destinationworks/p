@@ -150,7 +150,7 @@ describe("model switch reentrancy and compiler identity", () => {
     expect(harness.session._pendingModelProjectInstructionRefresh).toBe(false);
   });
 
-  it("latches compiler model during preserveCompilerIdentity mid-turn refresh so cache entries never mix models", async () => {
+  it("compiles a preserved-identity mid-turn refresh with that identity's model so cache entries never mix models", async () => {
     const workspace = createProjectInstructionModeWorkspace();
     const neutralRules = Array.from(
       { length: 45 },
@@ -251,22 +251,37 @@ describe("model switch reentrancy and compiler identity", () => {
       },
       (ctx, _opts, _state, model) => {
         if (ctx.systemPrompt === PROJECT_INSTRUCTION_COMPILER_SYSTEM_PROMPT) {
-          compilerCalls.push(`postturn:${model.id}`);
+          compilerCalls.push(`nextturn:${model.id}`);
           return validCompilerEnvelope();
         }
         taskCalls.push(`unexpected-4:${model.id}`);
         return fauxAssistantMessage("extra");
       },
+      (ctx, _opts, _state, model) => {
+        if (ctx.systemPrompt === PROJECT_INSTRUCTION_COMPILER_SYSTEM_PROMPT) {
+          compilerCalls.push(`unexpected-5:${model.id}`);
+          return validCompilerEnvelope();
+        }
+        taskCalls.push(`turn4:${model.id}`);
+        return fauxAssistantMessage("done");
+      },
     ]);
 
     await harness.session.prompt("Proceed with neutral step");
 
-    // During the mid-turn tool hook (preserveCompilerIdentity: true), compilation MUST still run on faux-1
-    // (the latched compiler model matching lastCompilerIdentity), then post-turn flush compiles on faux-2.
+    // The mid-turn tool hook refresh (preserveCompilerIdentity) keeps faux-1's identity, so it MUST also compile
+    // with faux-1, the model bound to that identity, although the session is already on faux-2.
     expectNoFailedResponseSteps(harness);
     expect(touchExecuted).toBe(1);
     expect(taskCalls).toEqual(["turn1:faux-1", "turn2:faux-2", "turn3:faux-2"]);
-    expect(compilerCalls).toEqual(["init:faux-1", "midturn:faux-1", "postturn:faux-2"]);
+    expect(compilerCalls).toEqual(["init:faux-1", "midturn:faux-1"]);
+    expect(harness.session._pendingModelProjectInstructionRefresh).toBe(true);
+
+    // The deferred refresh runs when the next turn starts, under faux-2's identity and with faux-2.
+    await harness.session.prompt("Next neutral step");
+    expectNoFailedResponseSteps(harness);
+    expect(compilerCalls).toEqual(["init:faux-1", "midturn:faux-1", "nextturn:faux-2"]);
+    expect(taskCalls).toEqual(["turn1:faux-1", "turn2:faux-2", "turn3:faux-2", "turn4:faux-2"]);
     expect(harness.session._pendingModelProjectInstructionRefresh).toBe(false);
   });
 });
