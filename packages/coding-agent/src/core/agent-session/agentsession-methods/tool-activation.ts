@@ -9,6 +9,7 @@ import {
   verificationToolGuidelines,
 } from "../../task-verification-tier-session.ts";
 import type { AgentSession } from "../agentsession.ts";
+import { applyBaseSystemPromptPreservingRuntime } from "../model-switch-project-instructions.ts";
 import {
   isCompiledProjectInstructionFallbackActive,
   resolveProjectInstructionDelivery,
@@ -31,7 +32,7 @@ export function do_setActiveToolsByName(self: AgentSession, toolNames: string[])
   const effectiveCompletionMode = self._getEffectiveCompletionModeForActiveTools(validToolNames.length);
   self.agent.completionMode = effectiveCompletionMode;
   self._baseSystemPrompt = self._rebuildSystemPrompt(validToolNames, effectiveCompletionMode);
-  self.agent.state.systemPrompt = self._baseSystemPrompt;
+  applyBaseSystemPromptPreservingRuntime(self);
 }
 
 export function do_enablePlanMode(self: AgentSession): { enabled: boolean; missingTools: string[] } {

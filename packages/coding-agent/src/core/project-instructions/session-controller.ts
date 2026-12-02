@@ -32,10 +32,11 @@ export async function createSessionProjectInstructionController(
   options: CreateSessionProjectInstructionControllerOptions,
 ): Promise<ProjectInstructionController> {
   assertValidProjectInstructionStartupDeadline(options.startupDeadlineSeconds);
+  let lastCompilerModel: Model<Api> | undefined;
   const compiler =
     options.compiler ??
     (async (request, compileOptions) => {
-      const model = options.compilerModel ?? options.getModel();
+      const model = options.compilerModel ?? lastCompilerModel ?? options.getModel();
       if (!model) throw new Error("No model is available to compile project instructions");
       const auth = await options.modelRegistry.getApiKeyAndHeaders(model);
       if (compileOptions?.signal?.aborted) {
@@ -61,6 +62,7 @@ export async function createSessionProjectInstructionController(
     getCompilerIdentity: () => {
       if (options.compiler) return customCompilerIdentity;
       const model = options.compilerModel ?? options.getModel();
+      lastCompilerModel = model;
       return model
         ? buildProjectInstructionCompilerModelIdentity(
             model,

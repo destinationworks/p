@@ -187,6 +187,8 @@ export async function do_reload(self: AgentSession): Promise<void> {
     });
     await self.extendResourcesFromExtensions("reload");
   }
+  self._lastRuntimePromptComponents = {};
+  self._pendingModelProjectInstructionRefresh = false;
   self._baseSystemPrompt = self._rebuildSystemPrompt(self.getActiveToolNames());
   self.agent.state.systemPrompt = self._baseSystemPrompt;
   if (self._projectInstructionMode === "compiled") {

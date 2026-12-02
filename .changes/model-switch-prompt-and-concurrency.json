@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Serialize model switches with project-instruction compilation, defer mid-turn compiler refreshes until idle, and preserve active runtime prompt sections (`<session_state_protocol>` and `<subagent_profiles>`) across model switches."
+}

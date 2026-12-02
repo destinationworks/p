@@ -5,6 +5,11 @@ import { stripFrontmatter } from "../../../utils/frontmatter.ts";
 import type { CustomMessage } from "../../messages.ts";
 import { expandPromptTemplate } from "../../prompt-templates.ts";
 import type { AgentSession } from "../agentsession.ts";
+import {
+  awaitPendingModelSwitch,
+  flushPendingModelProjectInstructionRefresh,
+  trackActivePromptTurn,
+} from "../model-switch-project-instructions.ts";
 import { formatTemporalContext } from "../temporal-context.ts";
 import { createProjectRuleTurnContext } from "./prompt-context.ts";
 
@@ -159,7 +164,9 @@ export async function do_sendCustomMessage<T = unknown>(
       self.agent.steer(appMessage);
     }
   } else if (options?.triggerTurn) {
-    await self._runAgentPrompt(appMessage);
+    await awaitPendingModelSwitch(self);
+    await flushPendingModelProjectInstructionRefresh(self);
+    await trackActivePromptTurn(self, () => self._runAgentPrompt(appMessage));
   } else {
     self.agent.state.messages.push(appMessage);
     self.sessionManager.appendCustomMessageEntry(message.customType, message.content, message.display, message.details);
