@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Retry Qdrant requests that land on a keep-alive connection Qdrant already closed, so semantic search and indexing of large repositories no longer fail with \"fetch failed\"; connection errors now name their cause."
+}

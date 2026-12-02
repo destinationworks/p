@@ -1,0 +1,43 @@
+# 2026-11-21 — Qdrant requests reused keep-alive sockets that Qdrant had already closed
+
+- **Status:** Resolved
+- **Task/context:** After a daemon redeploy, semantic search on the largest local index (p itself, about 120k points) returned no results. The indexing daemon had also logged about 1,280 `Qdrant GET /collections/<c>/exists failed: fetch failed` errors for large repositories (p, llm-orchestrator, ai-workflow).
+- **Unexpected observation or failure:** `WorkspaceCodeRagService.search` returned `results: []` with `lastError` `Qdrant PUT /collections/<c>/index?wait=true failed: fetch failed`. Small repositories worked. The previous installed build failed the same way. Qdrant answered `/readyz` quickly, and the same PUT sent alone finished in about 1 s.
+- **Evidence:**
+  - Tracing the live search: `GET .../exists` at +209 ms, then the event loop was blocked for 7.25 s by the synchronous `updateFastFreshness()` file walk. The PUT was dispatched at +7,497 ms and failed after 6 ms with `cause.code = ECONNRESET`.
+  - Raw socket against Qdrant 1.18.3: an idle keep-alive connection is closed by the server after about 4.8 s, and the response carries no `Keep-Alive: timeout=` hint.
+  - A raw client that stays busy for 6 s and then writes on the same socket gets `ECONNRESET` without ever seeing the FIN.
+  - Against live Qdrant, `GET exists`, a 6 s busy-wait, then `PUT index` fails with Node 26's bundled undici 8.10.2 and with npm undici 8.11.2 (the version p installs as global fetch). A 2 s busy-wait does not fail.
+  - A `setImmediate` scheduled from an I/O (poll-phase) callback runs before the next poll. undici's idle-socket validation (GHSA-35p6-xmwp-9g52) yields with exactly such a `setImmediate`, so a FIN already pending on the pooled socket is read only after the request has been written.
+  - Local reproduction, 20/20 failures: a server without a Keep-Alive hint destroys the idle socket while the client continues inside an `fs.stat` callback, and the client then sends its next request. With the same setup in a check-phase continuation, 0/10 fail.
+- **Approaches tried:**
+  - **Attempt:** Reproduce with `node:http` test servers that close idle sockets.
+    - **Outcome:** Did not work
+    - **Why:** `node:http` sends `Keep-Alive: timeout=N`, so undici never reuses the socket near the server's limit. The test server must omit the hint (`keepAliveTimeout = 0`) to behave like Qdrant.
+  - **Attempt:** Reproduce with a stall after `await response.text()` and no I/O callback.
+    - **Outcome:** Partial
+    - **Why:** It failed only in some runs because the event-loop phase of the continuation varied. Continuing inside an `fs.stat` callback makes the failure deterministic.
+  - **Attempt:** Suspect undici's 300 s `headersTimeout` being shorter than `searchTimeoutMs` (600 s in the live config).
+    - **Outcome:** Did not work as an explanation
+    - **Why:** The failures took milliseconds, not 300 s. The mismatch is real but separate.
+- **Root cause:** Qdrant drops idle keep-alive connections after about 4.8 s without telling the client. Any synchronous event-loop stall longer than that between two Qdrant requests leaves a closed socket in undici's pool. undici's idle-socket validation does not catch it when the request is dispatched from a poll-phase continuation, so the next request fails with `ECONNRESET`, `EPIPE` or `UND_ERR_SOCKET` ("fetch failed"). Large repositories make the stall long. The search path walks every file synchronously between `GET exists` and the payload-index PUT, and daemon refreshes block on manifest and discovery work before their first `GET exists`. Small repositories stay under 4.8 s.
+- **Resolution:**
+  - `requestQdrantResult` in `packages/code-index/src/rag/qdrant-http-request.ts` is shared by `FetchQdrantRestClient` and `QdrantCollectionAdmin`.
+  - It retries up to three attempts when fetch rejects with `ECONNRESET`, `EPIPE` or `UND_ERR_SOCKET` and the request was not cancelled or timed out. Every Qdrant request the package sends is idempotent.
+  - Refused connections, HTTP errors, timeouts and caller cancellations are not retried.
+  - Failure messages now include the fetch cause, for example `fetch failed (ECONNRESET: read ECONNRESET)`.
+- **Verification:**
+  - `packages/code-index/test/qdrant-stale-keepalive-connection.test.ts` uses real sockets and a server with Qdrant's wire behaviour. Before the change, 7 tests failed (all three stale-connection reproductions and the cause formatting); after it, all pass. Each reproduction asserts that exactly one attempt failed with a stale-connection code, so it cannot pass vacuously.
+  - `packages/code-index/test/qdrant-request-retry-policy.test.ts` pins the retried codes, the attempt bound, the shared deadline and the message format. A mutation pass on `qdrant-http-request.ts` killed 12/12 mutations.
+  - Against live Qdrant 1.18.3, the 6 s stall test passes.
+  - A real search on the p index logged `PUT ... failed ... ECONNRESET`, then retried, then succeeded, and returned 3 results.
+- **Prevention/follow-up:**
+  - The search path still spends 7–45 s in synchronous freshness and vocabulary work on large repositories under load. That stall triggered this bug and deserves its own performance fix.
+  - `configureHttpDispatcher` keeps undici's 300 s header and body timeouts, which cut off a configured `searchTimeoutMs` above 300 s with "fetch failed".
+  - The undici idle-socket validation gap could be reported upstream.
+- **Reusable learning:**
+  - A server that closes idle keep-alive connections without a `Keep-Alive: timeout=` hint will eventually break pooled requests in a Node process that blocks its event loop.
+  - Retry idempotent requests on pre-response connection errors (`ECONNRESET`, `EPIPE`, `UND_ERR_SOCKET`).
+  - Always surface `error.cause` from undici's "fetch failed".
+  - Reproduce with a server that omits the Keep-Alive hint, and dispatch the request from a poll-phase continuation.
+- **References:** `packages/code-index/src/rag/qdrant-http-request.ts`, `packages/code-index/test/qdrant-stale-keepalive-connection.test.ts`, `packages/code-index/src/rag/service/workspacecoderagservice-methods/lifecycle.ts` (`do_initialize`, `do_search`).

@@ -1,3 +1,4 @@
+import { type QdrantHttpEndpoint, requestQdrantResult } from "./qdrant-http-request.ts";
 import type { QdrantPayloadSchema } from "./qdrant-payload-indexes.ts";
 import { assertQdrantUpdateCompleted } from "./qdrant-update-result.ts";
 import type { SparseVector, VectorPoint } from "./types.ts";
@@ -87,16 +88,15 @@ export interface QdrantRestClient {
 }
 
 export class FetchQdrantRestClient implements QdrantRestClient {
-  private readonly baseUrl: string;
-  private readonly timeoutMs: number;
-  private readonly fetchImpl: typeof fetch;
-  private readonly apiKey?: string;
+  private readonly endpoint: QdrantHttpEndpoint;
 
   constructor(options: QdrantVectorStoreOptions) {
-    this.baseUrl = options.url.replace(/\/+$/, "");
-    this.timeoutMs = options.timeoutMs;
-    this.fetchImpl = options.fetch ?? globalThis.fetch;
-    this.apiKey = options.apiKey;
+    this.endpoint = {
+      baseUrl: options.url.replace(/\/+$/, ""),
+      timeoutMs: options.timeoutMs,
+      apiKey: options.apiKey,
+      fetchImpl: options.fetch ?? globalThis.fetch,
+    };
   }
 
   async collectionExists(collection: string): Promise<{ exists: boolean }> {
@@ -168,37 +168,6 @@ export class FetchQdrantRestClient implements QdrantRestClient {
   }
 
   private async request<T>(method: string, requestPath: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    let response: Response;
-    try {
-      const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
-      const headers: Record<string, string> = {};
-      if (body !== undefined) headers["Content-Type"] = "application/json";
-      if (this.apiKey) headers["api-key"] = this.apiKey;
-      response = await this.fetchImpl(`${this.baseUrl}${requestPath}`, {
-        method,
-        headers: Object.keys(headers).length > 0 ? headers : undefined,
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`Qdrant ${method} ${requestPath} failed: ${message}`, { cause: error });
-    }
-    const responseText = await response.text();
-    if (!response.ok) {
-      throw new Error(
-        `Qdrant ${method} ${requestPath} returned HTTP ${response.status}: ${responseText.slice(0, 500)}`,
-      );
-    }
-    let decoded: unknown;
-    try {
-      decoded = JSON.parse(responseText);
-    } catch (error) {
-      throw new Error(`Qdrant ${method} ${requestPath} returned invalid JSON`, { cause: error });
-    }
-    if (!decoded || typeof decoded !== "object" || Array.isArray(decoded) || !("result" in decoded)) {
-      throw new Error(`Qdrant ${method} ${requestPath} returned a response without a result`);
-    }
-    return (decoded as { result: T }).result;
+    return requestQdrantResult<T>(this.endpoint, method, requestPath, body, signal);
   }
 }
