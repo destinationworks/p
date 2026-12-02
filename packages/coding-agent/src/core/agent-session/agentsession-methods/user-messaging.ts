@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@dst0/p-agent-core";
 import type { ImageContent, TextContent } from "@dst0/p-ai";
 import { formatNoApiKeyFoundMessage, formatNoModelSelectedMessage } from "../../auth-guidance.ts";
+import type { BeforeAgentStartCombinedResult } from "../../extensions/runner/types.ts";
 import { selectProjectInstructionPromptForTools } from "../../project-instructions/index.ts";
 import { expandPromptTemplate } from "../../prompt-templates.ts";
 import { beginVerificationTierPrompt } from "../../task-verification-tier-session.ts";
@@ -40,11 +41,27 @@ async function queuePromptIfStreaming(
   return true;
 }
 
+interface CapturedPromptTurn {
+  expandedText: string;
+  messages: AgentMessage[];
+  beforeAgentStart: BeforeAgentStartCombinedResult | undefined;
+}
+
 export async function do_prompt(self: AgentSession, text: string, options?: PromptOptions): Promise<void> {
+  const turn = await preparePromptTurn(self, text, options);
+  if (!turn) return;
+  // The turn's routes, rule gate and system prompt are captured from here on, so a model switch before the
+  // agent finishes must defer its project-instruction refresh instead of resetting them mid-turn.
+  await trackActivePromptTurn(self, () => runCapturedPromptTurn(self, turn, options?.preflightResult));
+}
+
+async function preparePromptTurn(
+  self: AgentSession,
+  text: string,
+  options: PromptOptions | undefined,
+): Promise<CapturedPromptTurn | undefined> {
   const expandPromptTemplates = options?.expandPromptTemplates ?? true;
   const preflightResult = options?.preflightResult;
-  let messages: AgentMessage[] | undefined;
-  let expandedText = text;
   let currentImages = options?.images;
 
   try {
@@ -79,7 +96,7 @@ export async function do_prompt(self: AgentSession, text: string, options?: Prom
     }
 
     // Expand skill commands (/skill:name args) and prompt templates (/template args)
-    expandedText = currentText;
+    let expandedText = currentText;
     if (expandPromptTemplates) {
       expandedText = self._expandSkillCommand(expandedText);
       expandedText = expandPromptTemplate(expandedText, [...self.promptTemplates]);
@@ -125,7 +142,7 @@ export async function do_prompt(self: AgentSession, text: string, options?: Prom
     beginVerificationTierPrompt(self, expandedText);
 
     // Build messages array (custom message if any, then user message)
-    messages = [];
+    const messages: AgentMessage[] = [];
 
     // Add user message
     const userContent: (TextContent | ImageContent)[] = [{ type: "text", text: expandedText }];
@@ -144,8 +161,8 @@ export async function do_prompt(self: AgentSession, text: string, options?: Prom
     }
     self._pendingNextTurnMessages = [];
 
-    // Emit before_agent_start extension event (outside active prompt depth so ctx.setModel compiles immediately)
-    const result = await self._extensionRunner.emitBeforeAgentStart(
+    // Emit before_agent_start before the turn is marked active, so a ctx.setModel here compiles immediately.
+    const beforeAgentStart = await self._extensionRunner.emitBeforeAgentStart(
       expandedText,
       currentImages,
       self._baseSystemPrompt,
@@ -153,10 +170,23 @@ export async function do_prompt(self: AgentSession, text: string, options?: Prom
     );
     await awaitPendingModelSwitch(self);
     await flushPendingModelProjectInstructionRefresh(self);
+    return { expandedText, messages, beforeAgentStart };
+  } catch (error) {
+    preflightResult?.(false);
+    throw error;
+  }
+}
 
+async function runCapturedPromptTurn(
+  self: AgentSession,
+  turn: CapturedPromptTurn,
+  preflightResult: PromptOptions["preflightResult"],
+): Promise<void> {
+  const { expandedText, messages, beforeAgentStart } = turn;
+  try {
     // Add all custom messages from extensions
-    if (result?.messages) {
-      for (const msg of result.messages) {
+    if (beforeAgentStart?.messages) {
+      for (const msg of beforeAgentStart.messages) {
         messages.push({
           role: "custom",
           customType: msg.customType,
@@ -167,7 +197,7 @@ export async function do_prompt(self: AgentSession, text: string, options?: Prom
         });
       }
     }
-    const extensionSystemPrompt = result?.systemPrompt ?? self._baseSystemPrompt;
+    const extensionSystemPrompt = beforeAgentStart?.systemPrompt ?? self._baseSystemPrompt;
     const preparedProjectInstructions = self._projectInstructions.state.current;
     const immutableProjectInstructionPrompt =
       preparedProjectInstructions &&
@@ -201,16 +231,14 @@ export async function do_prompt(self: AgentSession, text: string, options?: Prom
     // Check if we need to compact before sending (catches aborted responses and preempts overflow with new messages)
     const lastAssistant = self._findLastAssistantMessage();
     if (await self.checkCompaction(lastAssistant, false, messages)) {
-      await trackActivePromptTurn(self, async () => {
-        try {
+      try {
+        await self.agent.continue();
+        while (await self._handlePostAgentRun()) {
           await self.agent.continue();
-          while (await self._handlePostAgentRun()) {
-            await self.agent.continue();
-          }
-        } finally {
-          self._flushPendingBashMessages();
         }
-      });
+      } finally {
+        self._flushPendingBashMessages();
+      }
     }
 
     const fastResponderMessage = await self._createFastResponderMessage(expandedText, messages);
@@ -223,10 +251,6 @@ export async function do_prompt(self: AgentSession, text: string, options?: Prom
     throw error;
   }
 
-  if (!messages) {
-    return;
-  }
-
   preflightResult?.(true);
-  await trackActivePromptTurn(self, () => self._runAgentPrompt(messages));
+  await self._runAgentPrompt(messages);
 }

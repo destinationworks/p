@@ -157,16 +157,23 @@ export async function do_sendCustomMessage<T = unknown>(
   } satisfies CustomMessage<T>;
   if (options?.deliverAs === "nextTurn") {
     self._pendingNextTurnMessages.push(appMessage);
-  } else if (self.isStreaming) {
+    return;
+  }
+  if (options?.triggerTurn && !self.isStreaming) {
+    await awaitPendingModelSwitch(self);
+    await flushPendingModelProjectInstructionRefresh(self);
+    // A turn may have started while this message waited for the switch; queue into it instead.
+    if (!self.isStreaming) {
+      await trackActivePromptTurn(self, () => self._runAgentPrompt(appMessage));
+      return;
+    }
+  }
+  if (self.isStreaming) {
     if (options?.deliverAs === "followUp") {
       self.agent.followUp(appMessage);
     } else {
       self.agent.steer(appMessage);
     }
-  } else if (options?.triggerTurn) {
-    await awaitPendingModelSwitch(self);
-    await flushPendingModelProjectInstructionRefresh(self);
-    await trackActivePromptTurn(self, () => self._runAgentPrompt(appMessage));
   } else {
     self.agent.state.messages.push(appMessage);
     self.sessionManager.appendCustomMessageEntry(message.customType, message.content, message.display, message.details);

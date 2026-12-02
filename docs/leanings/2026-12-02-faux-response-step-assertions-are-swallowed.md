@@ -1,0 +1,25 @@
+# 2026-12-02 — Assertions inside faux response steps never fail a test
+
+- **Status:** Resolved
+- **Task/context:** Finishing the model-switch serialization fix in `packages/coding-agent` (see [the model-switch learning](2026-11-19-model-switch-prompt-and-concurrency.md)). An adversarial review of its regression tests in `packages/coding-agent/test/suite/regressions/`.
+- **Unexpected observation or failure:** Several tests asserted on `context.systemPrompt` with `expect(...)` inside faux response steps. They passed both with and without the code they claimed to verify. One of those assertions was false all along: a `triggerTurn` custom message before any prompt carries no `<session_state_protocol>` section.
+- **Evidence:**
+  - `packages/ai/src/providers/faux/tool-response-generation.ts` wraps each response step in `try/catch`. On an exception it pushes an assistant message with `stopReason: "error"` and ends the stream normally.
+  - `AgentSession.prompt()` resolves after such an error.
+  - Moving the same assertion out of the step, after the prompt, failed right away on the false expectation.
+- **Approaches tried:**
+  - **Attempt:** `expect` inside the step function.
+    - **Outcome:** Did not work
+    - **Why:** The thrown `AssertionError` becomes an assistant error message and never reaches Vitest. An error text that matches the retryable-error pattern can even trigger session retries, which consume later response steps.
+  - **Attempt:** Record the values inside the step and assert after `await session.prompt(...)`. Also assert that no assistant message has `stopReason: "error"` (`expectNoFailedResponseSteps`).
+    - **Outcome:** Worked
+    - **Why:** Assertions run in the test's own async context, so they fail the test. The guard catches any other exception thrown inside a step.
+- **Root cause:** The faux provider imitates a real provider, so a failing response function is reported as a provider error instead of being propagated.
+- **Resolution:** The model-switch regression tests record request data inside steps and assert after the prompt. Every test that drives a turn calls `expectNoFailedResponseSteps` from `packages/coding-agent/test/suite/model-switch-fixture.ts`. The false runtime-section expectation now runs after a warm-up prompt, so it checks real preservation.
+- **Verification:** Each new or reworked test was mutation-checked: removing the code it guards makes it fail. This covers the prompt-preparation turn marking, both streaming re-checks, and compiler-identity latching on resolution.
+- **Prevention/follow-up:** `AGENTS.md` now forbids assertions inside faux response steps. Older suites may still contain such assertions; audit them when you touch those files.
+- **Reusable learning:** A faux response step is provider code, not test code. Never assert inside one. Capture what you need and assert after the prompt, plus a guard that no step produced an error message.
+- **References:**
+  - `packages/ai/src/providers/faux/tool-response-generation.ts`
+  - `packages/coding-agent/test/suite/model-switch-fixture.ts`
+  - `packages/coding-agent/test/suite/regressions/model-switch-prompt-and-concurrency.test.ts`

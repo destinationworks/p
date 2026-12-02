@@ -79,6 +79,7 @@
 - Symlink security tests must prove link creation occurred or explicitly skip on an unsupported capability; never let a missing link make the assertion pass vacuously.
 - Visual snapshot tests that trigger asynchronous UI work must await the feature's completion signal before capturing the viewport; a fixed sleep is not proof that autocomplete or rendering finished.
 - For `packages/coding-agent/test/suite/`, use `test/suite/harness.ts` + the faux provider. No real provider APIs, keys, or paid tokens.
+- Never assert inside a faux response step: the faux provider turns a thrown error into an assistant message with `stopReason: "error"` and the prompt still resolves, so the failure is lost (and an error text matching a retry pattern can even trigger retries). Record values in the step and assert after the prompt; `expectNoFailedResponseSteps` in `test/suite/model-switch-fixture.ts` guards against silent step failures.
 - Tests must never write to the real `~/.p/agent`. `packages/coding-agent` Vitest setup (`test/vitest-setup-isolated-agent-dir.ts`) points `P_CODING_AGENT_DIR` at a per-file temp dir and clears `P_CODING_AGENT_SESSION_DIR`; `test/agent-dir-test-isolation.test.ts` guards it. Do not bypass it, and restore these variables after deleting or overriding them.
 - Put issue-specific regressions under `packages/coding-agent/test/suite/regressions/` named `<issue-number>-<short-slug>.test.ts`.
 

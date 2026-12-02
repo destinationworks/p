@@ -13,10 +13,7 @@ export function applyBaseSystemPromptPreservingRuntime(self: AgentSession): void
     : self._baseSystemPrompt;
 }
 
-/**
- * Return whether an agent turn or streaming run is currently active.
- */
-export function isAgentTurnActive(self: AgentSession): boolean {
+function isAgentTurnActive(self: AgentSession): boolean {
   return self.isStreaming || self._activePromptDepth > 0;
 }
 
@@ -30,6 +27,7 @@ export async function runSerializedModelSwitch<T>(self: AgentSession, operation:
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
+  // The chain only ever awaits gates, which always resolve, so a failed switch never blocks later ones.
   const nextChain = previous.then(() => gate);
   self._modelSwitchChain = nextChain;
   self._pendingModelSwitch = nextChain;
@@ -47,29 +45,23 @@ export async function runSerializedModelSwitch<T>(self: AgentSession, operation:
 
 /**
  * Wait for any in-flight serialized model switches to settle before reading model state
- * or starting a new turn. Errors remain with the original switch caller.
+ * or starting a new turn. Switch errors stay with the switch caller.
  */
 export async function awaitPendingModelSwitch(self: AgentSession): Promise<void> {
   while (self._pendingModelSwitch) {
-    await self._pendingModelSwitch.catch(() => {});
+    await self._pendingModelSwitch;
   }
 }
 
 /**
- * Rebuild model-keyed compiled project instructions and update session rule gates when
- * the effective `inputHash` changes, preserving runtime prompt sections.
+ * Rebuild model-keyed compiled project instructions and reset session rule gates when the
+ * effective `inputHash` changes, preserving runtime prompt sections. Compiled mode only.
  */
-export async function refreshModelKeyedProjectInstructions(self: AgentSession): Promise<void> {
-  if (self._projectInstructionMode !== "compiled") {
-    self._pendingModelProjectInstructionRefresh = false;
-    return;
-  }
+async function refreshModelKeyedProjectInstructions(self: AgentSession): Promise<void> {
   const previousInputHash = self._projectInstructions.state.current?.manifest.inputHash;
   const prepared = await self._projectInstructions.refresh();
-  if (prepared.manifest.inputHash === previousInputHash) {
-    self._pendingModelProjectInstructionRefresh = false;
-    return;
-  }
+  self._pendingModelProjectInstructionRefresh = false;
+  if (prepared.manifest.inputHash === previousInputHash) return;
   self._projectRuleGate = undefined;
   self._projectRuleReadStages.clear();
   self._queuedProjectRuleGates = new WeakMap();
@@ -77,7 +69,6 @@ export async function refreshModelKeyedProjectInstructions(self: AgentSession): 
   self._baseSystemPrompt = self._rebuildSystemPrompt(self.getActiveToolNames());
   applyBaseSystemPromptPreservingRuntime(self);
   persistProjectRuleSupersession(self.sessionManager, prepared.manifest.inputHash, "model-refresh");
-  self._pendingModelProjectInstructionRefresh = false;
 }
 
 /**
@@ -92,7 +83,6 @@ export async function prepareModelSwitchWithProjectInstructions(
   const previousModel = self.agent.state.model;
   if (self._projectInstructionMode !== "compiled") {
     self.agent.state.model = nextModel;
-    self._pendingModelProjectInstructionRefresh = false;
     return;
   }
   if (isAgentTurnActive(self)) {
@@ -126,20 +116,17 @@ export async function prepareModelSwitchWithProjectInstructions(
 }
 
 /**
- * Flush any deferred mid-turn model-switch instruction refresh once no turn is active.
+ * Run a refresh deferred by a mid-turn model switch once no turn is active. A failed refresh
+ * keeps the request pending, so the next prompt retries it and reports the error.
  */
 export async function flushPendingModelProjectInstructionRefresh(
   self: AgentSession,
   options: { swallowErrors?: boolean } = {},
 ): Promise<void> {
   if (!self._pendingModelProjectInstructionRefresh) return;
-  if (self._projectInstructionMode !== "compiled") {
-    self._pendingModelProjectInstructionRefresh = false;
-    return;
-  }
-  if (isAgentTurnActive(self)) return;
   try {
     await runSerializedModelSwitch(self, async () => {
+      // A flush queued ahead of this one, or a turn that started while this one waited, takes precedence.
       if (!self._pendingModelProjectInstructionRefresh || isAgentTurnActive(self)) return;
       await refreshModelKeyedProjectInstructions(self);
     });
@@ -149,15 +136,15 @@ export async function flushPendingModelProjectInstructionRefresh(
 }
 
 /**
- * Mark an active turn across prompt preparation and agent execution, flushing any
- * mid-turn model-switch instruction refresh once the session returns to idle.
+ * Mark an active turn from the point its routes, rule gate and system prompt are captured
+ * until the agent finishes, then run any refresh deferred by a mid-turn model switch.
  */
 export async function trackActivePromptTurn<T>(self: AgentSession, runTurn: () => Promise<T>): Promise<T> {
   self._activePromptDepth += 1;
   try {
     return await runTurn();
   } finally {
-    self._activePromptDepth = Math.max(0, self._activePromptDepth - 1);
+    self._activePromptDepth -= 1;
     await flushPendingModelProjectInstructionRefresh(self, { swallowErrors: true });
   }
 }

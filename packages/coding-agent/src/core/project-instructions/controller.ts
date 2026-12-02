@@ -2,6 +2,7 @@ import type { Skill } from "../skills.ts";
 import { prepareProjectInstructions } from "./processor.ts";
 import type {
   PreparedProjectInstructions,
+  ProjectInstructionCompiler,
   ProjectInstructionController,
   ProjectInstructionSourceInput,
   ProjectInstructionState,
@@ -12,7 +13,7 @@ interface CreateProjectInstructionControllerOptions {
   cacheDir?: string;
   getContextFiles(): ProjectInstructionSourceInput[];
   getSkills(): Skill[];
-  compiler?: Parameters<typeof prepareProjectInstructions>[0]["compiler"];
+  compiler?: ProjectInstructionCompiler;
   getCompilerIdentity?(): string;
   compilerFailureBackoffMs?: number;
 }
@@ -76,10 +77,13 @@ export function createProjectInstructionController(
 
       try {
         await waitForRefreshTurn(previous, refreshOptions?.signal);
-        const preserveIdentity = Boolean(
-          refreshOptions?.preserveCompilerIdentity && lastCompilerIdentity !== undefined,
-        );
-        const compilerIdentity = preserveIdentity ? lastCompilerIdentity : options.getCompilerIdentity?.();
+        const compilerIdentity =
+          refreshOptions?.preserveCompilerIdentity && lastCompilerIdentity !== undefined
+            ? lastCompilerIdentity
+            : options.getCompilerIdentity?.();
+        // Latch on resolution, not on success: a session compiler latches its model when the identity is
+        // resolved, so a refresh that later fails must not leave the two pointing at different models.
+        lastCompilerIdentity = compilerIdentity;
         const prepared = await prepareProjectInstructions({
           cwd: options.cwd,
           cacheDir: options.cacheDir,
@@ -91,9 +95,6 @@ export function createProjectInstructionController(
           deadlineSeconds: refreshOptions?.deadlineSeconds,
           signal: refreshOptions?.signal,
         });
-        if (!preserveIdentity) {
-          lastCompilerIdentity = compilerIdentity;
-        }
         state.current = prepared;
         return prepared;
       } finally {

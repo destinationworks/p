@@ -15,6 +15,7 @@ import {
 } from "../../project-instruction-delivery-fixture.ts";
 import { createTestExtensionsResult } from "../../utilities.ts";
 import { createHarness } from "../harness.ts";
+import { expectNoFailedResponseSteps } from "../model-switch-fixture.ts";
 
 async function withExtensionFactory(
   base: ResourceLoader,
@@ -126,21 +127,24 @@ describe("model switch reentrancy and compiler identity", () => {
 
     const initialHash = harness.session._projectInstructions.state.current!.manifest.inputHash;
     let promptContextHash = "";
+    let requestSystemPrompt = "";
     let seenModel = "";
     harness.setResponses([
       (context, _opts, _state, model) => {
         seenModel = model.id;
         promptContextHash = harness.session._projectInstructions.state.current!.manifest.inputHash;
-        expect(context.systemPrompt).toContain(promptContextHash);
-        expect(context.systemPrompt).toContain("<session_state_protocol>");
-        expect(context.systemPrompt).toContain("<subagent_profiles>");
+        requestSystemPrompt = context.systemPrompt ?? "";
         return fauxAssistantMessage("done");
       },
     ]);
 
     await harness.session.prompt("Check model switch during before_agent_start");
 
+    expectNoFailedResponseSteps(harness);
     expect(seenModel).toBe("faux-2");
+    expect(requestSystemPrompt).toContain(promptContextHash);
+    expect(requestSystemPrompt).toContain("<session_state_protocol>");
+    expect(requestSystemPrompt).toContain("<subagent_profiles>");
     expect(compiledModels).toEqual(["faux-1", "faux-2"]);
     expect(promptContextHash).not.toBe(initialHash);
     expect(harness.session._pendingModelProjectInstructionRefresh).toBe(false);
@@ -259,6 +263,7 @@ describe("model switch reentrancy and compiler identity", () => {
 
     // During the mid-turn tool hook (preserveCompilerIdentity: true), compilation MUST still run on faux-1
     // (the latched compiler model matching lastCompilerIdentity), then post-turn flush compiles on faux-2.
+    expectNoFailedResponseSteps(harness);
     expect(touchExecuted).toBe(1);
     expect(taskCalls).toEqual(["turn1:faux-1", "turn2:faux-2", "turn3:faux-2"]);
     expect(compilerCalls).toEqual(["init:faux-1", "midturn:faux-1", "postturn:faux-2"]);
