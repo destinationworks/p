@@ -3,7 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { assertIndexingServiceRuntime, computeIndexingServiceReadyTimeoutMs } from "./indexing-service-health.js";
+import {
+  assertIndexingServiceRuntime,
+  computeIndexingServiceReadyTimeoutMs,
+  waitForIndexingServiceReady,
+} from "./indexing-service-health.js";
 
 test("installed service readiness covers sequential configured backend startup budgets", () => {
   assert.equal(
@@ -58,5 +62,18 @@ test("installed service must report the exact committed runtime before activatio
   writeStatus(installed, path.join(oldRuntime, "packages", "coding-agent", "dist", "indexing-service-daemon.js"));
   assert.throws(() => assertIndexingServiceRuntime(agentDir, installed), /runtime/i);
   writeStatus(installed, expectedDaemon);
+  assert.doesNotThrow(() => assertIndexingServiceRuntime(agentDir, installed));
+});
+
+test("skips readiness wait and runtime check when serviceEnabled is false", async (context) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "p-service-disabled-")));
+  const agentDir = path.join(root, "agent");
+  const installed = path.join(root, "installed");
+  fs.mkdirSync(agentDir);
+  fs.mkdirSync(installed);
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(agentDir, "code-rag.json"), JSON.stringify({ serviceEnabled: false }));
+
+  await waitForIndexingServiceReady(agentDir, 50);
   assert.doesNotThrow(() => assertIndexingServiceRuntime(agentDir, installed));
 });
