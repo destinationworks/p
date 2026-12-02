@@ -5,6 +5,7 @@ const PROTECTED_DATA_PATTERN =
   /\b(?:api[- ]?keys?|credentials?|customer data|personal data|private keys?|secrets?|sensitive (?:data|information)|(?:access|auth(?:entication)?|bearer|credential|secret) tokens?)\b/iu;
 const PROTECTION_DIRECTIVE_PATTERN = /\b(?:be (?:very )?careful|do not|don't|must not|never|protect|redact)\b/iu;
 const EXPLICIT_ACTIVITY_SCOPE_PATTERN = /\b(?:after|before|during|if|prior\s+to|when|whenever|while)\b/iu;
+// A letter (\p{L}) that is not an ASCII letter; scans the string without copying it into an array.
 const NON_ASCII_LETTER_PATTERN = /[^\P{L}A-Za-z]/u;
 
 const BROAD_PROTECTION_HEADING_TERMS = new Set([
@@ -65,7 +66,6 @@ export function requiresConservativeAlwaysOn(constraint: ProjectInstructionConst
     constraint.kind === "orphan-heading" ||
     isUnmistakablyGlobalConstraint(sourceText) ||
     isUnqualifiedCrossCuttingDataProtection(constraint) ||
-    // ⚡ Bolt: Use a pre-compiled RegExp rather than allocating an intermediate array via [...string]
     NON_ASCII_LETTER_PATTERN.test(sourceText)
   );
 }
