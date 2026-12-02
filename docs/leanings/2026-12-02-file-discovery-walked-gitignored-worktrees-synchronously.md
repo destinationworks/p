@@ -7,7 +7,7 @@
   - `semantic_search` runs inside the p process, so the TUI froze for the same time.
 - **Evidence:**
   - The p index lists 3,657 files, but the discovery glob enumerated 22,370 files.
-  - `/Users/dst/dev/p/.gitignore` ignores `.claude/`, and `.claude/worktrees/` held several full checkouts of p. The glob ignored only `EXCLUDE_DIRS`, so it walked those checkouts. The per-file loop then called `realpathSync` and `statSync` on each file before `gitignore.ignores()` rejected it.
+  - The checkout's `.gitignore` ignores `.claude/`, and `.claude/worktrees/` held several nested checkouts of p. The glob ignored only `EXCLUDE_DIRS`, so it walked those checkouts. The per-file loop then called `realpathSync` and `statSync` on each file before `gitignore.ignores()` rejected it.
   - At load average 330: 22,370 files walked in 39.8 s; with `**/.claude/**` added to the glob ignores, 6,396 files in 10.8 s.
   - At load average 9, on the same checkout, all three variants returned the same 3,901 files:
 
