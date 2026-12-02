@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Persist indexing service stop/start state across macOS logins by toggling LaunchAgent RunAtLoad/KeepAlive and launchctl disable/enable, mirroring the default tray LaunchAgent for login startup, and honoring serviceEnabled: false on daemon startup."
+}
