@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { isIndexingServiceEnabled } from "../../indexing-daemon-config.ts";
 import { isTrayEnabled } from "../../indexing-tray-manager.ts";
 import { acquireDaemonLock, releaseDaemonLock, safeErrorMessage, shouldRefreshRuntime } from "../helpers.ts";
 import type { IndexingDaemon } from "../indexingdaemon.ts";
@@ -50,9 +51,15 @@ export async function do_stop(self: IndexingDaemon, options: IndexingDaemonStopO
   self.quiescing = true;
   self.pauseIntake();
   if (self.embeddingIdleTimer) clearTimeout(self.embeddingIdleTimer);
-  self.trayManager.stop();
   const registrySyncPromise = self.registrySyncPromise;
   try {
+    if (isIndexingServiceEnabled(self.options.agentDir) || !isTrayEnabled(self.options.agentDir)) {
+      try {
+        self.trayManager.stop();
+      } catch {
+        // Best-effort tray shutdown must never skip daemon lock release or backend disposal.
+      }
+    }
     if (registrySyncPromise) await Promise.allSettled([registrySyncPromise]);
     await self.stopDrain(!options.graceful, false);
     for (const runtime of self.runtimes.values()) self.closeRuntime(runtime);

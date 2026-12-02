@@ -112,22 +112,23 @@ describe("loadWorkspaceCodeRagSettings edge cases", () => {
     expect(settings.torchBackend).toBe("cpu");
   });
 
-  it("loads and defaults enableTray setting", () => {
+  it("loads and defaults enableTray and serviceEnabled settings", () => {
     const dir = createTempDir();
-    const defaultSettings = loadWorkspaceCodeRagSettings({
-      dataDirectory: dir,
-      workspaceRoot: dir,
-    });
-    expect(defaultSettings.enableTray).toBe(true);
+    const load = (userConfigPath?: string) =>
+      loadWorkspaceCodeRagSettings({ dataDirectory: dir, workspaceRoot: dir, userConfigPath });
+    expect(load().enableTray).toBe(true);
 
     const configPath = path.join(dir, "code-rag.json");
-    fs.writeFileSync(configPath, JSON.stringify({ enableTray: false }));
-    const customSettings = loadWorkspaceCodeRagSettings({
-      dataDirectory: dir,
-      workspaceRoot: dir,
-      userConfigPath: configPath,
-    });
-    expect(customSettings.enableTray).toBe(false);
+    fs.writeFileSync(configPath, JSON.stringify({ enableTray: false, serviceEnabled: false }));
+    const disabled = load(configPath);
+    expect(disabled.enableTray).toBe(false);
+    expect(Reflect.get(disabled, "serviceEnabled")).toBe(false);
+
+    fs.writeFileSync(configPath, JSON.stringify({ serviceEnabled: true }));
+    expect(Reflect.get(load(configPath), "serviceEnabled")).toBe(true);
+
+    fs.writeFileSync(configPath, JSON.stringify({ serviceEnabled: "nope" }));
+    expect(() => load(configPath)).toThrow("expected boolean");
   });
 
   it("bounds the sequence default only for Apple accelerators", () => {
