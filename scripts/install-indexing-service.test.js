@@ -30,8 +30,14 @@ const values = {
 };
 
 test("renders launchd and systemd services for the persistent daemon", () => {
-  assert.match(renderLaunchdPlist(values), /com\.dst\.p\.code-index/);
-  assert.match(renderLaunchdPlist(values), /indexing-service-daemon\.js/);
+  const enabledPlist = renderLaunchdPlist(values);
+  assert.match(enabledPlist, /com\.dst\.p\.code-index/);
+  assert.match(enabledPlist, /indexing-service-daemon\.js/);
+  assert.match(enabledPlist, /<key>KeepAlive<\/key>\s*<true\/>/);
+  assert.match(enabledPlist, /<key>RunAtLoad<\/key>\s*<true\/>/);
+  const disabledPlist = renderLaunchdPlist({ ...values, serviceEnabled: false });
+  assert.match(disabledPlist, /<key>KeepAlive<\/key>\s*<false\/>/);
+  assert.match(disabledPlist, /<key>RunAtLoad<\/key>\s*<false\/>/);
   assert.match(renderSystemdUnit(values), /Restart=always/);
   assert.match(renderSystemdUnit(values), /indexing-service-daemon\.js/);
 });

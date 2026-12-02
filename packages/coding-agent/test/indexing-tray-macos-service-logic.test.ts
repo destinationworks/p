@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { RepositoryServiceState } from "./indexing-repository-service-states.ts";
 import {
   canCompileTrayLogic,
   type Json,
@@ -79,6 +80,40 @@ describe.skipIf(!canCompileTrayLogic)("macOS tray service toggle logic (compiled
       expect(one({ kind: "plistPath", home: "/Users/dst" })).toBe(plist);
     });
 
+    it("toggles RunAtLoad and KeepAlive via PropertyListSerialization without altering nested keys", () => {
+      const enabledPlist = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+        '<plist version="1.0">',
+        "<dict>",
+        "    <key>Label</key>",
+        "    <string>com.dst.p.code-index</string>",
+        "    <key>KeepAlive</key>",
+        "    <dict><key>SuccessfulExit</key><false/></dict>",
+        "    <key>EnvironmentVariables</key>",
+        "    <dict><key>RunAtLoad</key><string>keep-me</string></dict>",
+        "</dict>",
+        "</plist>",
+      ].join("\n");
+      const disabled = one({ kind: "plistAutostart", plistXml: enabledPlist, enabled: false }) as string;
+      expect(disabled).toMatch(/<key>KeepAlive<\/key>\s*<false\/>/);
+      expect(disabled).toMatch(/<key>RunAtLoad<\/key>\s*<false\/>/);
+      expect(disabled).toContain("<string>com.dst.p.code-index</string>");
+      expect(disabled).toMatch(/<key>RunAtLoad<\/key>\s*<string>keep-me<\/string>/);
+
+      const reenabled = one({ kind: "plistAutostart", plistXml: disabled, enabled: true }) as string;
+      expect(reenabled).toMatch(/<key>KeepAlive<\/key>\s*<true\/>/);
+      expect(reenabled).toMatch(/<key>RunAtLoad<\/key>\s*<true\/>/);
+
+      const invalidXml = "not a plist at all";
+      expect(one({ kind: "plistAutostart", plistXml: invalidXml, enabled: false })).toBe(invalidXml);
+    });
+
+    it("builds launchctl disable and enable arguments for the exact job label", () => {
+      expect(one({ kind: "disableArgs", uid: 501 })).toEqual(["disable", "gui/501/com.dst.p.code-index"]);
+      expect(one({ kind: "enableArgs", uid: 501 })).toEqual(["enable", "gui/501/com.dst.p.code-index"]);
+    });
+
     it("stops with bootout of the exact job label so KeepAlive cannot respawn it", () => {
       expect(one({ kind: "args", operation: "stop", uid: 501, plistPath: plist })).toEqual([
         "bootout",
@@ -120,7 +155,7 @@ describe.skipIf(!canCompileTrayLogic)("macOS tray service toggle logic (compiled
 
   describe("statusHeadline", () => {
     it("reports Stopped for an unloaded service even when the status file still says it is indexing", () => {
-      const stale = status("indexing", { progress: { percent: 42 } });
+      const stale = status("updating", { progress: { phase: "indexing", percent: 42 } });
       expect(one({ kind: "headline", service: "notLoaded", processRunning: true, status: stale })).toBe(
         "Status: Stopped",
       );
@@ -133,7 +168,7 @@ describe.skipIf(!canCompileTrayLogic)("macOS tray service toggle logic (compiled
     });
 
     it("reports indexing progress and idle for a live daemon", () => {
-      const indexing = status("indexing", { progress: { percent: 42.9 } });
+      const indexing = status("updating", { progress: { phase: "indexing", percent: 42.9 } });
       expect(one({ kind: "headline", service: "loaded", processRunning: true, status: indexing })).toBe(
         "Status: Indexing alpha (42%)",
       );
@@ -169,14 +204,14 @@ describe.skipIf(!canCompileTrayLogic)("macOS tray service toggle logic (compiled
   });
 
   describe("repoStateDescription", () => {
-    const repo = (state: string): Json => (status(state).repos as Json[])[0];
+    const repo = (state: RepositoryServiceState): Json => (status(state).repos as Json[])[0];
 
     it("shows repositories as Stopped when the service is down, ignoring stale per-repo states", () => {
-      expect(one({ kind: "repoState", repo: repo("indexing"), serviceRunning: false })).toBe("Stopped (7 files)");
+      expect(one({ kind: "repoState", repo: repo("updating"), serviceRunning: false })).toBe("Stopped (7 files)");
     });
 
     it("keeps the per-repo state when the service is running", () => {
-      expect(one({ kind: "repoState", repo: repo("indexing"), serviceRunning: true })).toBe("Indexing");
+      expect(one({ kind: "repoState", repo: repo("updating"), serviceRunning: true })).toBe("Indexing");
       expect(one({ kind: "repoState", repo: repo("error"), serviceRunning: true })).toBe("Error");
       expect(one({ kind: "repoState", repo: repo("queued"), serviceRunning: true })).toBe("Queued");
       expect(one({ kind: "repoState", repo: repo("ready"), serviceRunning: true })).toBe("Ready (7 files)");

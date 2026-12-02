@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getAgentDir } from "../../../config.ts";
+import { removeUserLaunchAgentPlist, trayLaunchdJob } from "../../indexing-tray-launchd-job.ts";
 import type { SettingsManager } from "../settingsmanager.ts";
 import type { ThinkingBudgetsSettings } from "../types.ts";
 
@@ -154,6 +155,9 @@ export function do_setEnableIndexingTray(self: SettingsManager, enabled: boolean
     const tempPath = `${configPath}.${process.pid}.tmp`;
     fs.writeFileSync(tempPath, `${JSON.stringify(current, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(tempPath, configPath);
+    if (!enabled) {
+      removeUserLaunchAgentPlist(trayLaunchdJob(resolveAgentDir(self), process.getuid?.() ?? 0));
+    }
   } catch {
     // Best effort persistence to code-rag.json.
   }

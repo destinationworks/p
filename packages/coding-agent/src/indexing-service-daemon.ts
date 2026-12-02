@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { getAgentDir } from "./config.ts";
+import { acquireDaemonLock, releaseDaemonLock } from "./core/indexing-daemon/helpers.ts";
 import { IndexingDaemon } from "./core/indexing-daemon.ts";
-import { createIndexingDaemonOptions } from "./core/indexing-daemon-config.ts";
-import { INDEXING_SERVICE_REINSTALL_FILE } from "./core/indexing-service.ts";
+import { createIndexingDaemonOptions, isIndexingServiceEnabled } from "./core/indexing-daemon-config.ts";
+import { INDEXING_SERVICE_REINSTALL_FILE, INDEXING_SERVICE_STATUS_FILE } from "./core/indexing-service.ts";
 import { IndexingTrayManager } from "./core/indexing-tray-manager.ts";
 
 const REINSTALL_CONTROL_FILE = "reinstall-control.json";
@@ -40,9 +42,43 @@ export function isIndexingReinstallMarkerActive(agentDir: string, now: number = 
   }
 }
 
-export async function runIndexingService(): Promise<void> {
+function markServiceStoppedInStatus(agentDir: string): void {
+  const statusPath = path.join(agentDir, INDEXING_SERVICE_STATUS_FILE);
+  let tmp: string | undefined;
+  try {
+    if (!fs.existsSync(statusPath)) return;
+    const parsed = JSON.parse(fs.readFileSync(statusPath, "utf8")) as Record<string, unknown> | null;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return;
+    if (parsed.running === false) return;
+    parsed.running = false;
+    parsed.updatedAt = new Date().toISOString();
+    tmp = `${statusPath}.${process.pid}.${randomUUID()}.tmp`;
+    fs.writeFileSync(tmp, `${JSON.stringify(parsed, undefined, 2)}\n`, { flag: "wx", mode: 0o600 });
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, statusPath);
+  } catch {
+    // Best-effort status cleanup.
+  } finally {
+    if (tmp) fs.rmSync(tmp, { force: true });
+  }
+}
+
+export async function runIndexingService(options: { platform?: NodeJS.Platform } = {}): Promise<void> {
   const agentDir = getAgentDir();
+  const platform = options.platform ?? process.platform;
   await waitForIndexingReinstallMarkerClear(agentDir);
+  if (!isIndexingServiceEnabled(agentDir)) {
+    const lock = acquireDaemonLock(agentDir);
+    try {
+      if (platform === "darwin") {
+        new IndexingTrayManager({ agentDir, platform }).start();
+      }
+      markServiceStoppedInStatus(agentDir);
+    } finally {
+      releaseDaemonLock(lock);
+    }
+    return;
+  }
   const reinstallControlPath = getIndexingReinstallControlPath(agentDir);
   const reinstallReadyPath = getIndexingReinstallReadyPath(agentDir);
   fs.mkdirSync(path.dirname(reinstallControlPath), { recursive: true, mode: 0o700 });
