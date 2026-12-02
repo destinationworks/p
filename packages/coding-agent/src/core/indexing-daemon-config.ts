@@ -1,6 +1,20 @@
+import fs from "node:fs";
 import path from "node:path";
 import { loadWorkspaceCodeRagSettings } from "@dst0/p-code-index";
 import type { IndexingDaemonOptions } from "./indexing-daemon/types.ts";
+
+export function isIndexingServiceEnabled(agentDir: string): boolean {
+  const configPath = path.join(agentDir, "code-rag.json");
+  try {
+    if (fs.existsSync(configPath)) {
+      const parsed = JSON.parse(fs.readFileSync(configPath, "utf8")) as Record<string, unknown> | null;
+      if (parsed?.serviceEnabled === false) return false;
+    }
+  } catch {
+    // Default to true on parse/read error.
+  }
+  return true;
+}
 
 export function createIndexingDaemonOptions(agentDir: string): IndexingDaemonOptions {
   const configPath = path.join(agentDir, "code-rag.json");

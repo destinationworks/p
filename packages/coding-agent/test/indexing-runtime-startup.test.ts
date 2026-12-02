@@ -21,8 +21,9 @@ vi.mock("../src/core/indexing-daemon.ts", () => ({
   },
 }));
 
-import { createIndexingDaemonOptions } from "../src/core/indexing-daemon-config.ts";
+import { createIndexingDaemonOptions, isIndexingServiceEnabled } from "../src/core/indexing-daemon-config.ts";
 import { computeIndexingRuntimeConfigFingerprint } from "../src/core/indexing-runtime-config.ts";
+import { IndexingTrayManager } from "../src/core/indexing-tray-manager.ts";
 import { runIndexingService } from "../src/indexing-service-daemon.ts";
 
 let temporaryDirectory: string | undefined;
@@ -116,11 +117,127 @@ describe("indexing runtime startup", () => {
 
     const running = runIndexingService();
     await vi.waitFor(() => expect(mocks.start).toHaveBeenCalledOnce());
-    expect(mocks.options).toEqual(createIndexingDaemonOptions(agentDir));
+    expect(mocks.options).toEqual({
+      ...createIndexingDaemonOptions(agentDir),
+      trayManager: expect.any(IndexingTrayManager),
+    });
     expect(terminate).toBeDefined();
     terminate?.();
     await running;
 
     expect(mocks.stop).toHaveBeenCalledWith({ graceful: false });
+  });
+
+  describe("serviceEnabled config and startup guard", () => {
+    it("allows serviceEnabled true and false in createIndexingDaemonOptions without config validation failure", () => {
+      const agentDir = createAgentDir();
+      const configPath = path.join(agentDir, "code-rag.json");
+      const config = JSON.parse(fs.readFileSync(configPath, "utf8")) as Record<string, unknown>;
+
+      fs.writeFileSync(configPath, `${JSON.stringify({ ...config, serviceEnabled: true })}\n`);
+      expect(createIndexingDaemonOptions(agentDir).agentDir).toBe(agentDir);
+
+      fs.writeFileSync(configPath, `${JSON.stringify({ ...config, serviceEnabled: false })}\n`);
+      expect(createIndexingDaemonOptions(agentDir).agentDir).toBe(agentDir);
+    });
+
+    it("treats missing, default, true, and malformed code-rag.json as enabled and false as disabled", () => {
+      const missingDir = fs.mkdtempSync(path.join(os.tmpdir(), "p-indexing-enabled-"));
+      try {
+        expect(isIndexingServiceEnabled(missingDir)).toBe(true);
+        const configPath = path.join(missingDir, "code-rag.json");
+        fs.writeFileSync(configPath, "{}\n");
+        expect(isIndexingServiceEnabled(missingDir)).toBe(true);
+        fs.writeFileSync(configPath, `${JSON.stringify({ serviceEnabled: true })}\n`);
+        expect(isIndexingServiceEnabled(missingDir)).toBe(true);
+        fs.writeFileSync(configPath, `${JSON.stringify({ serviceEnabled: false })}\n`);
+        expect(isIndexingServiceEnabled(missingDir)).toBe(false);
+        fs.writeFileSync(configPath, "{ invalid json");
+        expect(isIndexingServiceEnabled(missingDir)).toBe(true);
+      } finally {
+        fs.rmSync(missingDir, { force: true, recursive: true });
+      }
+    });
+
+    it("skips starting the daemon, starts only the macOS tray, marks status stopped, and releases lock when serviceEnabled is false", async () => {
+      const agentDir = createAgentDir();
+      const configPath = path.join(agentDir, "code-rag.json");
+      const config = JSON.parse(fs.readFileSync(configPath, "utf8")) as Record<string, unknown>;
+      fs.writeFileSync(configPath, `${JSON.stringify({ ...config, serviceEnabled: false })}\n`);
+      const statusPath = path.join(agentDir, "indexing-service-status.json");
+      fs.writeFileSync(
+        statusPath,
+        `${JSON.stringify({ pid: 999, running: true, startedAt: "2026-11-22T00:00:00Z", updatedAt: "2026-11-22T00:00:00Z", repos: [] })}\n`,
+      );
+      const trayStart = vi.spyOn(IndexingTrayManager.prototype, "start").mockReturnValue(true);
+
+      await runIndexingService({ platform: "darwin" });
+
+      expect(trayStart).toHaveBeenCalledOnce();
+      expect(mocks.start).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(agentDir, "indexing-service", "daemon.lock"))).toBe(false);
+      const status = JSON.parse(fs.readFileSync(statusPath, "utf8")) as { running: boolean; updatedAt: string };
+      expect(status.running).toBe(false);
+      expect(status.updatedAt).not.toBe("2026-11-22T00:00:00Z");
+      if (process.platform !== "win32") {
+        expect(fs.statSync(statusPath).mode & 0o777).toBe(0o600);
+      }
+
+      // On Linux the tray is a daemon child under systemd, so early exit must not spawn it.
+      trayStart.mockClear();
+      await runIndexingService({ platform: "linux" });
+      expect(trayStart).not.toHaveBeenCalled();
+    });
+
+    it("refuses to alter status or start a tray when another daemon holds daemon.lock", async () => {
+      const agentDir = createAgentDir();
+      const configPath = path.join(agentDir, "code-rag.json");
+      const config = JSON.parse(fs.readFileSync(configPath, "utf8")) as Record<string, unknown>;
+      fs.writeFileSync(configPath, `${JSON.stringify({ ...config, serviceEnabled: false })}\n`);
+      const lockPath = path.join(agentDir, "indexing-service", "daemon.lock");
+      fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, token: "active-daemon" }));
+      const statusPath = path.join(agentDir, "indexing-service-status.json");
+      fs.writeFileSync(statusPath, JSON.stringify({ pid: process.pid, running: true }));
+      const trayStart = vi.spyOn(IndexingTrayManager.prototype, "start").mockReturnValue(true);
+
+      await expect(runIndexingService({ platform: "darwin" })).rejects.toThrow(
+        `already running with pid ${process.pid}`,
+      );
+      expect(trayStart).not.toHaveBeenCalled();
+      expect((JSON.parse(fs.readFileSync(statusPath, "utf8")) as { running: boolean }).running).toBe(true);
+    });
+
+    it("handles absent, already-stopped, non-object, and malformed status files when serviceEnabled is false", async () => {
+      const agentDir = createAgentDir();
+      const configPath = path.join(agentDir, "code-rag.json");
+      const config = JSON.parse(fs.readFileSync(configPath, "utf8")) as Record<string, unknown>;
+      fs.writeFileSync(configPath, `${JSON.stringify({ ...config, serviceEnabled: false })}\n`);
+      const statusPath = path.join(agentDir, "indexing-service-status.json");
+      const trayStart = vi.spyOn(IndexingTrayManager.prototype, "start").mockReturnValue(true);
+
+      // Absent status file: does not create one.
+      await runIndexingService({ platform: "darwin" });
+      expect(fs.existsSync(statusPath)).toBe(false);
+
+      // Already stopped: leaves file content untouched.
+      const alreadyStopped = `${JSON.stringify({ pid: 999, running: false, updatedAt: "2026-11-22T00:00:00Z" })}\n`;
+      fs.writeFileSync(statusPath, alreadyStopped);
+      await runIndexingService({ platform: "darwin" });
+      expect(fs.readFileSync(statusPath, "utf8")).toBe(alreadyStopped);
+
+      // Non-object JSON (array): ignored without throwing.
+      fs.writeFileSync(statusPath, "[]\n");
+      await runIndexingService({ platform: "darwin" });
+      expect(fs.readFileSync(statusPath, "utf8")).toBe("[]\n");
+
+      // Malformed JSON: ignored without throwing.
+      fs.writeFileSync(statusPath, "{ broken");
+      await runIndexingService({ platform: "darwin" });
+      expect(fs.readFileSync(statusPath, "utf8")).toBe("{ broken");
+
+      expect(trayStart).toHaveBeenCalledTimes(4);
+      expect(mocks.start).not.toHaveBeenCalled();
+    });
   });
 });

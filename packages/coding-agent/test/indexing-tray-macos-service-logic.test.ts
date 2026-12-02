@@ -1,65 +1,17 @@
-import { spawnSync } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import type { RepositoryServiceState } from "./indexing-repository-service-states.ts";
+import {
+  canCompileTrayLogic,
+  type Json,
+  trayStatus as status,
+  useTrayLogicHarness,
+} from "./tray-macos-logic-test-harness.ts";
 
-// Compiles the real Swift decision logic (service_state.swift, status_headline.swift) with a
-// JSON driver and asserts on its answers, so the tray's state -> menu mapping is tested without AppKit.
+// Asserts on the real Swift decision logic (service_state.swift, status_headline.swift), so the
+// tray's state -> menu mapping is tested without AppKit.
 
-const SWIFTC = "/usr/bin/swiftc";
-const testDir = path.dirname(fileURLToPath(import.meta.url));
-const swiftDir = path.resolve(testDir, "..", "src", "tray", "macos");
-const harnessSource = path.join(testDir, "fixtures", "tray-macos", "main.swift");
-const canCompile = process.platform === "darwin" && fs.existsSync(SWIFTC);
-
-type Json = Record<string, unknown>;
-
-const status = (repoState: string, extra: Json = {}): Json => ({
-  pid: 4242,
-  running: true,
-  startedAt: "2026-10-31T00:00:00Z",
-  updatedAt: "2026-10-31T00:00:01Z",
-  repos: [
-    {
-      path: "/work/alpha",
-      state: repoState,
-      indexedFiles: 7,
-      indexedChunks: 70,
-      updatedAt: "2026-10-31T00:00:01Z",
-      ...extra,
-    },
-  ],
-});
-
-describe.skipIf(!canCompile)("macOS tray service toggle logic (compiled Swift)", () => {
-  let buildDir: string;
-  let binary: string;
-
-  const evaluate = (requests: Json[]): unknown[] => {
-    const run = spawnSync(binary, { input: JSON.stringify(requests), encoding: "utf8", timeout: 20_000 });
-    expect(run.status, run.stderr).toBe(0);
-    return JSON.parse(run.stdout) as unknown[];
-  };
-  const one = (request: Json): unknown => evaluate([request])[0];
-
-  beforeAll(() => {
-    buildDir = fs.mkdtempSync(path.join(os.tmpdir(), "p-tray-logic-"));
-    binary = path.join(buildDir, "tray-logic");
-    const sources = ["models.swift", "service_state.swift", "status_headline.swift"].map((name) =>
-      path.join(swiftDir, name),
-    );
-    const compile = spawnSync(SWIFTC, ["-Onone", ...sources, harnessSource, "-o", binary], {
-      encoding: "utf8",
-      timeout: 240_000,
-    });
-    expect(compile.status, compile.stderr).toBe(0);
-  }, 300_000);
-
-  afterAll(() => {
-    fs.rmSync(buildDir, { recursive: true, force: true });
-  });
+describe.skipIf(!canCompileTrayLogic)("macOS tray service toggle logic (compiled Swift)", () => {
+  const { one } = useTrayLogicHarness();
 
   describe("planServiceMenu", () => {
     it("offers Stop and enables the dependent controls while the service is loaded", () => {
@@ -128,6 +80,40 @@ describe.skipIf(!canCompile)("macOS tray service toggle logic (compiled Swift)",
       expect(one({ kind: "plistPath", home: "/Users/dst" })).toBe(plist);
     });
 
+    it("toggles RunAtLoad and KeepAlive via PropertyListSerialization without altering nested keys", () => {
+      const enabledPlist = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+        '<plist version="1.0">',
+        "<dict>",
+        "    <key>Label</key>",
+        "    <string>com.dst.p.code-index</string>",
+        "    <key>KeepAlive</key>",
+        "    <dict><key>SuccessfulExit</key><false/></dict>",
+        "    <key>EnvironmentVariables</key>",
+        "    <dict><key>RunAtLoad</key><string>keep-me</string></dict>",
+        "</dict>",
+        "</plist>",
+      ].join("\n");
+      const disabled = one({ kind: "plistAutostart", plistXml: enabledPlist, enabled: false }) as string;
+      expect(disabled).toMatch(/<key>KeepAlive<\/key>\s*<false\/>/);
+      expect(disabled).toMatch(/<key>RunAtLoad<\/key>\s*<false\/>/);
+      expect(disabled).toContain("<string>com.dst.p.code-index</string>");
+      expect(disabled).toMatch(/<key>RunAtLoad<\/key>\s*<string>keep-me<\/string>/);
+
+      const reenabled = one({ kind: "plistAutostart", plistXml: disabled, enabled: true }) as string;
+      expect(reenabled).toMatch(/<key>KeepAlive<\/key>\s*<true\/>/);
+      expect(reenabled).toMatch(/<key>RunAtLoad<\/key>\s*<true\/>/);
+
+      const invalidXml = "not a plist at all";
+      expect(one({ kind: "plistAutostart", plistXml: invalidXml, enabled: false })).toBe(invalidXml);
+    });
+
+    it("builds launchctl disable and enable arguments for the exact job label", () => {
+      expect(one({ kind: "disableArgs", uid: 501 })).toEqual(["disable", "gui/501/com.dst.p.code-index"]);
+      expect(one({ kind: "enableArgs", uid: 501 })).toEqual(["enable", "gui/501/com.dst.p.code-index"]);
+    });
+
     it("stops with bootout of the exact job label so KeepAlive cannot respawn it", () => {
       expect(one({ kind: "args", operation: "stop", uid: 501, plistPath: plist })).toEqual([
         "bootout",
@@ -169,7 +155,7 @@ describe.skipIf(!canCompile)("macOS tray service toggle logic (compiled Swift)",
 
   describe("statusHeadline", () => {
     it("reports Stopped for an unloaded service even when the status file still says it is indexing", () => {
-      const stale = status("indexing", { progress: { percent: 42 } });
+      const stale = status("updating", { progress: { phase: "indexing", percent: 42 } });
       expect(one({ kind: "headline", service: "notLoaded", processRunning: true, status: stale })).toBe(
         "Status: Stopped",
       );
@@ -182,7 +168,7 @@ describe.skipIf(!canCompile)("macOS tray service toggle logic (compiled Swift)",
     });
 
     it("reports indexing progress and idle for a live daemon", () => {
-      const indexing = status("indexing", { progress: { percent: 42.9 } });
+      const indexing = status("updating", { progress: { phase: "indexing", percent: 42.9 } });
       expect(one({ kind: "headline", service: "loaded", processRunning: true, status: indexing })).toBe(
         "Status: Indexing alpha (42%)",
       );
@@ -218,14 +204,14 @@ describe.skipIf(!canCompile)("macOS tray service toggle logic (compiled Swift)",
   });
 
   describe("repoStateDescription", () => {
-    const repo = (state: string): Json => (status(state).repos as Json[])[0];
+    const repo = (state: RepositoryServiceState): Json => (status(state).repos as Json[])[0];
 
     it("shows repositories as Stopped when the service is down, ignoring stale per-repo states", () => {
-      expect(one({ kind: "repoState", repo: repo("indexing"), serviceRunning: false })).toBe("Stopped (7 files)");
+      expect(one({ kind: "repoState", repo: repo("updating"), serviceRunning: false })).toBe("Stopped (7 files)");
     });
 
     it("keeps the per-repo state when the service is running", () => {
-      expect(one({ kind: "repoState", repo: repo("indexing"), serviceRunning: true })).toBe("Indexing");
+      expect(one({ kind: "repoState", repo: repo("updating"), serviceRunning: true })).toBe("Indexing");
       expect(one({ kind: "repoState", repo: repo("error"), serviceRunning: true })).toBe("Error");
       expect(one({ kind: "repoState", repo: repo("queued"), serviceRunning: true })).toBe("Queued");
       expect(one({ kind: "repoState", repo: repo("ready"), serviceRunning: true })).toBe("Ready (7 files)");

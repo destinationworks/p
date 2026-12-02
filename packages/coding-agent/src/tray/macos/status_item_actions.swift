@@ -71,8 +71,9 @@ extension IndexingStatusItemManager {
         applyCacheToButton()
         let uid = self.uid
         let plist = self.plistPath
+        let dir = self.agentDir
         actionQueue.async { [weak self] in
-            let result = ServiceControl.perform(operation, uid: uid, plistPath: plist)
+            let result = ServiceControl.perform(operation, uid: uid, plistPath: plist, agentDir: dir)
             let snapshot = ServiceControl.loadSnapshot(uid: uid, plistPath: plist)
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -94,15 +95,13 @@ extension IndexingStatusItemManager {
     }
 
     @objc func disableTrayIcon() {
-        let configPath = agentDir + "/code-rag.json"
-        if let configData = try? Data(contentsOf: URL(fileURLWithPath: configPath)),
-           var json = (try? JSONSerialization.jsonObject(with: configData, options: [])) as? [String: Any] {
-            json["enableTray"] = false
-            if let updatedData = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted]) {
-                try? updatedData.write(to: URL(fileURLWithPath: configPath))
+        let dir = self.agentDir
+        actionQueue.async {
+            ServicePersistence.disableTrayIcon(agentDir: dir)
+            DispatchQueue.main.async {
+                NSApplication.shared.terminate(nil)
             }
         }
-        NSApplication.shared.terminate(nil)
     }
 
     @objc func quitApp() {
