@@ -1,7 +1,10 @@
 import type { ImageContent, Model, TextContent } from "@dst0/p-ai";
 import { modelsAreEqual } from "@dst0/p-ai";
 import type { AgentSession } from "../agentsession.ts";
-import { persistProjectRuleSupersession } from "../project-instruction-integrity.ts";
+import {
+  prepareModelSwitchWithProjectInstructions,
+  runSerializedModelSwitch,
+} from "../model-switch-project-instructions.ts";
 import type { ModelCycleResult } from "../session-types.ts";
 
 export async function do_sendUserMessage(
@@ -78,24 +81,31 @@ export async function do__emitModelSelect(
 }
 
 export async function do_setModel(self: AgentSession, model: Model<any>): Promise<void> {
-  if (modelsAreEqual(self.model, model)) {
-    return;
+  let switchEvent: { nextModel: Model<any>; previousModel: Model<any> | undefined } | undefined;
+  await runSerializedModelSwitch(self, async () => {
+    if (modelsAreEqual(self.model, model)) {
+      return;
+    }
+
+    if (!self._modelRegistry.hasConfiguredAuth(model)) {
+      throw new Error(`No API key for ${model.provider}/${model.id}`);
+    }
+
+    const previousModel = self.model;
+    const thinkingLevel = self._getThinkingLevelForModelSwitch();
+    await prepareModelSwitchWithProjectInstructions(self, model);
+    self.sessionManager.appendModelChange(model.provider, model.id);
+    self.settingsManager.setDefaultModelAndProvider(model.provider, model.id);
+
+    // Re-clamp thinking level for new model's capabilities
+    self.setThinkingLevel(thinkingLevel);
+
+    switchEvent = { nextModel: model, previousModel };
+  });
+
+  if (switchEvent) {
+    await self._emitModelSelect(switchEvent.nextModel, switchEvent.previousModel, "set");
   }
-
-  if (!self._modelRegistry.hasConfiguredAuth(model)) {
-    throw new Error(`No API key for ${model.provider}/${model.id}`);
-  }
-
-  const previousModel = self.model;
-  const thinkingLevel = self._getThinkingLevelForModelSwitch();
-  await prepareModelSwitch(self, model);
-  self.sessionManager.appendModelChange(model.provider, model.id);
-  self.settingsManager.setDefaultModelAndProvider(model.provider, model.id);
-
-  // Re-clamp thinking level for new model's capabilities
-  self.setThinkingLevel(thinkingLevel);
-
-  await self._emitModelSelect(model, previousModel, "set");
 }
 
 export async function do_cycleModel(
@@ -112,108 +122,97 @@ export async function do__cycleScopedModel(
   self: AgentSession,
   direction: "forward" | "backward",
 ): Promise<ModelCycleResult | undefined> {
-  const scopedModels = self._scopedModels.filter((scoped) => self._modelRegistry.hasConfiguredAuth(scoped.model));
-  if (scopedModels.length <= 1) return undefined;
+  let switchResult:
+    | {
+        result: ModelCycleResult;
+        event: { nextModel: Model<any>; previousModel: Model<any> | undefined };
+      }
+    | undefined;
 
-  const currentModel = self.model;
-  let currentIndex = scopedModels.findIndex((sm) => modelsAreEqual(sm.model, currentModel));
+  await runSerializedModelSwitch(self, async () => {
+    const scopedModels = self._scopedModels.filter((scoped) => self._modelRegistry.hasConfiguredAuth(scoped.model));
+    if (scopedModels.length <= 1) return undefined;
 
-  if (currentIndex === -1) currentIndex = 0;
-  const len = scopedModels.length;
-  const nextIndex = direction === "forward" ? (currentIndex + 1) % len : (currentIndex - 1 + len) % len;
-  const next = scopedModels[nextIndex];
-  const thinkingLevel = self._getThinkingLevelForModelSwitch(next.thinkingLevel);
+    const currentModel = self.model;
+    let currentIndex = scopedModels.findIndex((sm) => modelsAreEqual(sm.model, currentModel));
 
-  await prepareModelSwitch(self, next.model);
-  self.sessionManager.appendModelChange(next.model.provider, next.model.id);
-  self.settingsManager.setDefaultModelAndProvider(next.model.provider, next.model.id);
+    if (currentIndex === -1) currentIndex = 0;
+    const len = scopedModels.length;
+    const nextIndex = direction === "forward" ? (currentIndex + 1) % len : (currentIndex - 1 + len) % len;
+    const next = scopedModels[nextIndex];
+    const thinkingLevel = self._getThinkingLevelForModelSwitch(next.thinkingLevel);
 
-  // Apply thinking level.
-  // - Explicit scoped model thinking level overrides current session level
-  // - Undefined scoped model thinking level inherits the current session preference
-  // setThinkingLevel clamps to model capabilities.
-  self.setThinkingLevel(thinkingLevel);
+    await prepareModelSwitchWithProjectInstructions(self, next.model);
+    self.sessionManager.appendModelChange(next.model.provider, next.model.id);
+    self.settingsManager.setDefaultModelAndProvider(next.model.provider, next.model.id);
 
-  await self._emitModelSelect(next.model, currentModel, "cycle");
+    // Apply thinking level.
+    // - Explicit scoped model thinking level overrides current session level
+    // - Undefined scoped model thinking level inherits the current session preference
+    // setThinkingLevel clamps to model capabilities.
+    self.setThinkingLevel(thinkingLevel);
 
-  return {
-    model: next.model,
-    thinkingLevel: self.thinkingLevel,
-    isScoped: true,
-  };
+    switchResult = {
+      result: {
+        model: next.model,
+        thinkingLevel: self.thinkingLevel,
+        isScoped: true,
+      },
+      event: { nextModel: next.model, previousModel: currentModel },
+    };
+  });
+
+  if (switchResult) {
+    await self._emitModelSelect(switchResult.event.nextModel, switchResult.event.previousModel, "cycle");
+    return switchResult.result;
+  }
+  return undefined;
 }
 
 export async function do__cycleAvailableModel(
   self: AgentSession,
   direction: "forward" | "backward",
 ): Promise<ModelCycleResult | undefined> {
-  const availableModels = await self._modelRegistry.getAvailable();
-  if (availableModels.length <= 1) return undefined;
+  let switchResult:
+    | {
+        result: ModelCycleResult;
+        event: { nextModel: Model<any>; previousModel: Model<any> | undefined };
+      }
+    | undefined;
 
-  const currentModel = self.model;
-  let currentIndex = availableModels.findIndex((m) => modelsAreEqual(m, currentModel));
+  await runSerializedModelSwitch(self, async () => {
+    const availableModels = await self._modelRegistry.getAvailable();
+    if (availableModels.length <= 1) return undefined;
 
-  if (currentIndex === -1) currentIndex = 0;
-  const len = availableModels.length;
-  const nextIndex = direction === "forward" ? (currentIndex + 1) % len : (currentIndex - 1 + len) % len;
-  const nextModel = availableModels[nextIndex];
+    const currentModel = self.model;
+    let currentIndex = availableModels.findIndex((m) => modelsAreEqual(m, currentModel));
 
-  const thinkingLevel = self._getThinkingLevelForModelSwitch();
-  await prepareModelSwitch(self, nextModel);
-  self.sessionManager.appendModelChange(nextModel.provider, nextModel.id);
-  self.settingsManager.setDefaultModelAndProvider(nextModel.provider, nextModel.id);
+    if (currentIndex === -1) currentIndex = 0;
+    const len = availableModels.length;
+    const nextIndex = direction === "forward" ? (currentIndex + 1) % len : (currentIndex - 1 + len) % len;
+    const nextModel = availableModels[nextIndex];
 
-  // Re-clamp thinking level for new model's capabilities
-  self.setThinkingLevel(thinkingLevel);
+    const thinkingLevel = self._getThinkingLevelForModelSwitch();
+    await prepareModelSwitchWithProjectInstructions(self, nextModel);
+    self.sessionManager.appendModelChange(nextModel.provider, nextModel.id);
+    self.settingsManager.setDefaultModelAndProvider(nextModel.provider, nextModel.id);
 
-  await self._emitModelSelect(nextModel, currentModel, "cycle");
+    // Re-clamp thinking level for new model's capabilities
+    self.setThinkingLevel(thinkingLevel);
 
-  return {
-    model: nextModel,
-    thinkingLevel: self.thinkingLevel,
-    isScoped: false,
-  };
-}
+    switchResult = {
+      result: {
+        model: nextModel,
+        thinkingLevel: self.thinkingLevel,
+        isScoped: false,
+      },
+      event: { nextModel, previousModel: currentModel },
+    };
+  });
 
-async function prepareModelSwitch(self: AgentSession, nextModel: Model<any>): Promise<void> {
-  const previousModel = self.agent.state.model;
-  if (self._projectInstructionMode !== "compiled") {
-    self.agent.state.model = nextModel;
-    return;
+  if (switchResult) {
+    await self._emitModelSelect(switchResult.event.nextModel, switchResult.event.previousModel, "cycle");
+    return switchResult.result;
   }
-  const previousInstructions = self._projectInstructions.state.current;
-  const previousGate = self._projectRuleGate;
-  const previousReadStages = new Map(self._projectRuleReadStages);
-  const previousQueuedGates = self._queuedProjectRuleGates;
-  const previousProcessingQueuedTurn = self._processingQueuedProjectRuleTurn;
-  const previousBasePrompt = self._baseSystemPrompt;
-  const previousSystemPrompt = self.agent.state.systemPrompt;
-  self.agent.state.model = nextModel;
-  try {
-    await refreshModelKeyedProjectInstructions(self);
-  } catch (error) {
-    self.agent.state.model = previousModel;
-    self._projectInstructions.state.current = previousInstructions;
-    self._projectRuleGate = previousGate;
-    self._projectRuleReadStages = previousReadStages;
-    self._queuedProjectRuleGates = previousQueuedGates;
-    self._processingQueuedProjectRuleTurn = previousProcessingQueuedTurn;
-    self._baseSystemPrompt = previousBasePrompt;
-    self.agent.state.systemPrompt = previousSystemPrompt;
-    throw error;
-  }
-}
-
-async function refreshModelKeyedProjectInstructions(self: AgentSession): Promise<void> {
-  if (self._projectInstructionMode !== "compiled") return;
-  const previousInputHash = self._projectInstructions.state.current?.manifest.inputHash;
-  const prepared = await self._projectInstructions.refresh();
-  if (prepared.manifest.inputHash === previousInputHash) return;
-  self._projectRuleGate = undefined;
-  self._projectRuleReadStages.clear();
-  self._queuedProjectRuleGates = new WeakMap();
-  self._processingQueuedProjectRuleTurn = false;
-  self._baseSystemPrompt = self._rebuildSystemPrompt(self.getActiveToolNames());
-  self.agent.state.systemPrompt = self._baseSystemPrompt;
-  persistProjectRuleSupersession(self.sessionManager, prepared.manifest.inputHash, "model-refresh");
+  return undefined;
 }

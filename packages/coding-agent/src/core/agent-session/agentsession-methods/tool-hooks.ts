@@ -164,7 +164,9 @@ async function settleProjectRuleRead(
   }
   let refreshed: PreparedProjectInstructions;
   try {
-    refreshed = await self._projectInstructions.refresh();
+    refreshed = await self._projectInstructions.refresh({
+      preserveCompilerIdentity: self._pendingModelProjectInstructionRefresh,
+    });
   } catch {
     return;
   }
@@ -213,7 +215,9 @@ async function getProjectRuleBlockReason(
   if (!mayMutate) return undefined;
   let refreshed: PreparedProjectInstructions;
   try {
-    refreshed = await self._projectInstructions.refresh();
+    refreshed = await self._projectInstructions.refresh({
+      preserveCompilerIdentity: self._pendingModelProjectInstructionRefresh,
+    });
   } catch (error) {
     return `Unable to verify current project instructions before mutating work: ${
       error instanceof Error ? error.message : String(error)

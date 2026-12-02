@@ -175,6 +175,8 @@ export interface ProjectInstructionTurnRoutes {
 export interface ProjectInstructionRefreshOptions {
   /** Explicit user retry (`/reload`): skip the compiler-failure backoff and make one real compile attempt. */
   retryFailedCompilation?: boolean;
+  /** Keep the previously resolved compiler identity (used mid-turn after a deferred model switch). */
+  preserveCompilerIdentity?: boolean;
   deadlineSeconds?: number;
   signal?: AbortSignal;
 }

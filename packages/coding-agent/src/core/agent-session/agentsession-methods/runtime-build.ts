@@ -168,6 +168,8 @@ export async function do_reload(self: AgentSession): Promise<void> {
   // An explicit reload is the user's retry: bypass the compiler-failure backoff that automatic refreshes honor.
   if (self._projectInstructionMode === "compiled") {
     await self._projectInstructions.refresh({ retryFailedCompilation: true });
+    // This refresh used the current model, so it satisfies any refresh a mid-turn model switch deferred.
+    self._pendingModelProjectInstructionRefresh = false;
   }
   self._buildRuntime({
     activeToolNames: self.getActiveToolNames(),
@@ -187,6 +189,7 @@ export async function do_reload(self: AgentSession): Promise<void> {
     });
     await self.extendResourcesFromExtensions("reload");
   }
+  self._lastRuntimePromptComponents = {};
   self._baseSystemPrompt = self._rebuildSystemPrompt(self.getActiveToolNames());
   self.agent.state.systemPrompt = self._baseSystemPrompt;
   if (self._projectInstructionMode === "compiled") {

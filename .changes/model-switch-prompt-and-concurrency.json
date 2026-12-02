@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Serialize model switches with project-instruction compilation, defer a switch made during a turn until it ends, and keep `<session_state_protocol>` and `<subagent_profiles>` in the system prompt across model switches."
+}

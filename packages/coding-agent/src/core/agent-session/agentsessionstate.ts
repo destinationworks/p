@@ -112,6 +112,10 @@ export class AgentSessionState {
   public _baseSystemPrompt = "";
   public _baseSystemPromptOptions!: BuildSystemPromptOptions;
   public _lastRuntimePromptComponents: RuntimeContextPrompts = {};
+  public _modelSwitchChain: Promise<void> = Promise.resolve();
+  public _pendingModelSwitch: Promise<void> | undefined;
+  public _pendingModelProjectInstructionRefresh = false;
+  public _activePromptDepth = 0;
   public _workingStatePromptInsertions: WorkingStatePromptInsertion[] = [];
   public _lastTokenBreakdown: TokenBreakdown | undefined = undefined;
   public _verificationLedger: VerificationLedger;

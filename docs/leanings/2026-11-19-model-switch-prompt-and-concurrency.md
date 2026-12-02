@@ -1,0 +1,72 @@
+# 2026-11-19 — Model switch prompt preservation, compiler serialization, and identity latching
+
+- **Status:** Resolved
+- **Task/context:** Investigating why switching models in `p` (`packages/coding-agent`) dropped the `<session_state_protocol>` and `<subagent_profiles>` system-prompt sections and ran concurrent project-instruction compiles mid-turn. The work was left uncommitted on 2026-11-19 and completed on 2026-12-02 after an adversarial review.
+- **Unexpected observation or failure:**
+  1. `refreshModelKeyedProjectInstructions` overwrote `agent.state.systemPrompt` with `_baseSystemPrompt` alone. That dropped `_lastRuntimePromptComponents.combinedPrompt`, which holds the runtime sections. Turns that reuse the current system prompt without rebuilding it then ran without those sections. Examples are `triggerTurn` custom messages, follow-ups and retries.
+  2. `setModel`/`cycleModel` called concurrently or mid-turn started overlapping `prepareProjectInstructions` compiles. A mid-turn switch also reset the active turn's project-rule gate and system prompt.
+  3. A refresh deferred past a turn could compile under the wrong identity. The tool hooks' `preserveCompilerIdentity` refreshes ran with the new model under the previous model's compiler identity. Emitting `model_select` inside a switch lock would deadlock a listener that switches again.
+- **Evidence:**
+  - On `origin/main` at `a44670f8c`, `setModel` still called `_projectInstructions.refresh()` directly and set `agent.state.systemPrompt = _baseSystemPrompt`.
+  - With the source reverted to `main`, 7 of the 8 original regression tests fail. The eighth guards the new lock against deadlock, so it cannot fail without the lock.
+- **Approaches tried:**
+  - **Attempt:** Rebuild the system prompt from `_baseSystemPrompt` alone, and refresh unconditionally in `setModel`.
+    - **Outcome:** Did not work
+    - **Why:** It drops the runtime sections, allows overlapping compiles, and corrupts the active turn's state when called mid-turn.
+  - **Attempt:** Serialize switches via `_modelSwitchChain` and preserve the runtime sections. Defer mid-turn refreshes with `_pendingModelProjectInstructionRefresh`, latch the compiler model, and emit `model_select` after the lock is released.
+    - **Outcome:** Partial
+    - **Why:** The adversarial review found four remaining problems:
+      - Prompt preparation after `before_agent_start` (compaction and the fast-responder call) was not marked as an active turn. A switch there compiled immediately and reset the rule gate after the turn had captured it.
+      - The controller latched the identity only on success, but the session compiler latched its model on resolution. A refresh that failed after resolving could then compile one identity's cache entry with another model.
+      - A `triggerTurn` custom message and a prompt that waited for a switch did not re-check `isStreaming` before starting a run.
+      - Several tests asserted inside faux response steps and proved nothing (see [the faux assertion learning](2026-12-02-faux-response-step-assertions-are-swallowed.md)).
+  - **Attempt:** Mark the whole captured-turn section of `prompt()` active, and latch the identity when it is resolved. Re-check streaming after waiting for a switch. Delete the unreachable non-compiled branches, and rework the tests.
+    - **Outcome:** Partial
+    - **Why:** A second review found three problems with this:
+      - Latching on resolution still drifts. An idle switch rolled back after a successful compile restored `state.current` but kept the newer identity, so a later preserved refresh compiled under the identity of instructions no longer in use and blocked the turn's mutating tools.
+      - Compiling eagerly when a turn ended made `prompt()` wait for a full compile, which also cost print mode an unused compiler call.
+      - A failed flush could drop a waiting custom message, or leave partly applied state with the pending flag already cleared.
+  - **Attempt:** Have the controller preserve the identity that produced `state.current` (a `WeakMap` keyed by the prepared result) and report every selected identity, so the session compiler uses that identity's model. Defer the refresh to the start of the next turn, not to the end of the current one. Make the refresh atomic, and keep a custom message whose turn cannot start.
+    - **Outcome:** Worked
+    - **Why:**
+      - Every path that captures routes, the gate and the system prompt defers switches until the agent finishes.
+      - The preserved identity, the cache key and the compiling model always describe the instructions in use, including after a rollback.
+      - `prompt()` resolves when the agent finishes, and the next turn pays for the compile.
+      - A failed refresh leaves session state as it was and stays pending.
+      - A caller that waited joins a turn that started in the meantime instead of starting a second, conflicting run.
+- **Root cause:** Model switches were not serialized. They did not preserve the runtime prompt, did not defer to the active turn, did not keep the compiler identity and model bound together, and emitted their event inside the critical section.
+- **Resolution:**
+  - Extracted `packages/coding-agent/src/core/agent-session/model-switch-project-instructions.ts`.
+  - Serialized `createProjectInstructionController().refresh()`, with abort while queued.
+  - `controller.ts` maps each prepared result to its compiler identity, preserves the identity of `state.current`, and reports each selected identity through `onCompilerIdentitySelected`. `session-controller.ts` keeps an identity-to-model map and compiles with the selected identity's model.
+  - Split `prompt()` into preparation (through `before_agent_start` and any pending switch) and a captured turn wrapped in `trackActivePromptTurn`.
+  - Emit `model_select` after the switch lock is released.
+  - A refresh deferred by a mid-turn switch runs when the next `prompt()` or `triggerTurn` custom message starts. It is atomic: a failure restores session state, stays pending and is reported to that caller, which keeps its custom message in context. An idle switch that fails is rolled back completely. `reload()` clears the pending flag right after its own refresh.
+- **Verification:**
+  - Focused suites:
+    - `model-switch-prompt-and-concurrency.test.ts`
+    - `model-switch-reentrancy-and-identity.test.ts`
+    - `model-switch-rollback-and-deferral.test.ts`
+    - `project-instruction-controller-serialization.test.ts`
+  - Mutation checks for each reviewed fix.
+  - `npm run check`, plus `./test.sh test:coverage` with `scripts/check-changed-coverage.js`.
+- **Prevention/follow-up:**
+  - Route system-prompt rebuilds caused by model or tool changes through `applyBaseSystemPromptPreservingRuntime`.
+  - A new path that captures turn state must run inside `trackActivePromptTurn`.
+  - `extendResourcesFromExtensions` still assigns `_baseSystemPrompt` directly. It runs only at startup and reload, when no runtime sections exist.
+  - Open, pre-existing: the streaming checks in `prompt()` and `sendCustomMessage` test `isStreaming`, not the active-turn depth. A prompt that arrives while another prompt is still preparing, or during a retry backoff, can still start a second run, which fails with "Agent is already processing".
+- **Reusable learning:**
+  - Serialize model switches, but emit their events outside the lock.
+  - Mark a turn active from the moment it captures prompt state, not only while the agent streams.
+  - Bind every half of a cache key to the state actually in use, keyed by the result object so rollbacks carry it along, not to the last attempt.
+  - Defer the work a turn must not see to the start of the next turn rather than the end of this one.
+  - Re-append active runtime prompt sections whenever the base system prompt is rebuilt.
+- **References:**
+  - `packages/coding-agent/src/core/agent-session/model-switch-project-instructions.ts`
+  - `packages/coding-agent/src/core/agent-session/agentsession-methods/user-messaging.ts`
+  - `packages/coding-agent/src/core/project-instructions/controller.ts`
+  - `packages/coding-agent/src/core/project-instructions/session-controller.ts`
+  - `packages/coding-agent/test/suite/regressions/model-switch-prompt-and-concurrency.test.ts`
+  - `packages/coding-agent/test/suite/regressions/model-switch-reentrancy-and-identity.test.ts`
+  - `packages/coding-agent/test/suite/regressions/model-switch-rollback-and-deferral.test.ts`
+  - `packages/coding-agent/test/project-instruction-controller-serialization.test.ts`

@@ -1,10 +1,16 @@
 import type { AgentMessage } from "@dst0/p-agent-core";
 import type { ImageContent, TextContent } from "@dst0/p-ai";
 import { formatNoApiKeyFoundMessage, formatNoModelSelectedMessage } from "../../auth-guidance.ts";
+import type { BeforeAgentStartCombinedResult } from "../../extensions/runner/types.ts";
 import { selectProjectInstructionPromptForTools } from "../../project-instructions/index.ts";
 import { expandPromptTemplate } from "../../prompt-templates.ts";
 import { beginVerificationTierPrompt } from "../../task-verification-tier-session.ts";
 import type { AgentSession } from "../agentsession.ts";
+import {
+  awaitPendingModelSwitch,
+  flushPendingModelProjectInstructionRefresh,
+  trackActivePromptTurn,
+} from "../model-switch-project-instructions.ts";
 import {
   resolveProjectInstructionDelivery,
   syncProjectInstructionFallbackDelivery,
@@ -12,10 +18,51 @@ import {
 import { preserveCompiledProjectInstructionPrompt } from "../project-instruction-integrity.ts";
 import type { PromptOptions } from "../session-types.ts";
 
+async function queuePromptIfStreaming(
+  self: AgentSession,
+  expandedText: string,
+  currentImages: ImageContent[] | undefined,
+  options?: PromptOptions,
+): Promise<boolean> {
+  if (!self.isStreaming) {
+    return false;
+  }
+  if (!options?.streamingBehavior) {
+    throw new Error(
+      "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.",
+    );
+  }
+  if (options.streamingBehavior === "followUp") {
+    await self._queueFollowUp(expandedText, currentImages);
+  } else {
+    await self._queueSteer(expandedText, currentImages);
+  }
+  options?.preflightResult?.(true);
+  return true;
+}
+
+interface CapturedPromptTurn {
+  expandedText: string;
+  messages: AgentMessage[];
+  beforeAgentStart: BeforeAgentStartCombinedResult | undefined;
+}
+
 export async function do_prompt(self: AgentSession, text: string, options?: PromptOptions): Promise<void> {
+  const turn = await preparePromptTurn(self, text, options);
+  if (!turn) return;
+  // The turn's routes, rule gate and system prompt are captured from here on, so a model switch before the
+  // agent finishes must defer its project-instruction refresh instead of resetting them mid-turn.
+  await trackActivePromptTurn(self, () => runCapturedPromptTurn(self, turn, options?.preflightResult));
+}
+
+async function preparePromptTurn(
+  self: AgentSession,
+  text: string,
+  options: PromptOptions | undefined,
+): Promise<CapturedPromptTurn | undefined> {
   const expandPromptTemplates = options?.expandPromptTemplates ?? true;
   const preflightResult = options?.preflightResult;
-  let messages: AgentMessage[] | undefined;
+  let currentImages = options?.images;
 
   try {
     // Handle extension commands first (execute immediately, even during streaming)
@@ -31,7 +78,6 @@ export async function do_prompt(self: AgentSession, text: string, options?: Prom
 
     // Emit input event for extension interception (before skill/template expansion)
     let currentText = text;
-    let currentImages = options?.images;
     if (self._extensionRunner.hasHandlers("input")) {
       const inputResult = await self._extensionRunner.emitInput(
         currentText,
@@ -57,18 +103,16 @@ export async function do_prompt(self: AgentSession, text: string, options?: Prom
     }
 
     // If streaming, queue via steer() or followUp() based on option
-    if (self.isStreaming) {
-      if (!options?.streamingBehavior) {
-        throw new Error(
-          "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.",
-        );
-      }
-      if (options.streamingBehavior === "followUp") {
-        await self._queueFollowUp(expandedText, currentImages);
-      } else {
-        await self._queueSteer(expandedText, currentImages);
-      }
-      preflightResult?.(true);
+    if (await queuePromptIfStreaming(self, expandedText, currentImages, options)) {
+      return;
+    }
+
+    // Wait for any in-flight idle model switch / compiler refresh before reading model state or starting a turn.
+    await awaitPendingModelSwitch(self);
+    await flushPendingModelProjectInstructionRefresh(self);
+
+    // Re-check streaming in case another prompt started while awaiting an in-flight model switch.
+    if (await queuePromptIfStreaming(self, expandedText, currentImages, options)) {
       return;
     }
 
@@ -98,7 +142,7 @@ export async function do_prompt(self: AgentSession, text: string, options?: Prom
     beginVerificationTierPrompt(self, expandedText);
 
     // Build messages array (custom message if any, then user message)
-    messages = [];
+    const messages: AgentMessage[] = [];
 
     // Add user message
     const userContent: (TextContent | ImageContent)[] = [{ type: "text", text: expandedText }];
@@ -117,16 +161,32 @@ export async function do_prompt(self: AgentSession, text: string, options?: Prom
     }
     self._pendingNextTurnMessages = [];
 
-    // Emit before_agent_start extension event
-    const result = await self._extensionRunner.emitBeforeAgentStart(
+    // Emit before_agent_start before the turn is marked active, so a ctx.setModel here compiles immediately.
+    const beforeAgentStart = await self._extensionRunner.emitBeforeAgentStart(
       expandedText,
       currentImages,
       self._baseSystemPrompt,
       self._baseSystemPromptOptions,
     );
+    await awaitPendingModelSwitch(self);
+    await flushPendingModelProjectInstructionRefresh(self);
+    return { expandedText, messages, beforeAgentStart };
+  } catch (error) {
+    preflightResult?.(false);
+    throw error;
+  }
+}
+
+async function runCapturedPromptTurn(
+  self: AgentSession,
+  turn: CapturedPromptTurn,
+  preflightResult: PromptOptions["preflightResult"],
+): Promise<void> {
+  const { expandedText, messages, beforeAgentStart } = turn;
+  try {
     // Add all custom messages from extensions
-    if (result?.messages) {
-      for (const msg of result.messages) {
+    if (beforeAgentStart?.messages) {
+      for (const msg of beforeAgentStart.messages) {
         messages.push({
           role: "custom",
           customType: msg.customType,
@@ -137,7 +197,7 @@ export async function do_prompt(self: AgentSession, text: string, options?: Prom
         });
       }
     }
-    const extensionSystemPrompt = result?.systemPrompt ?? self._baseSystemPrompt;
+    const extensionSystemPrompt = beforeAgentStart?.systemPrompt ?? self._baseSystemPrompt;
     const preparedProjectInstructions = self._projectInstructions.state.current;
     const immutableProjectInstructionPrompt =
       preparedProjectInstructions &&
@@ -189,10 +249,6 @@ export async function do_prompt(self: AgentSession, text: string, options?: Prom
   } catch (error) {
     preflightResult?.(false);
     throw error;
-  }
-
-  if (!messages) {
-    return;
   }
 
   preflightResult?.(true);

@@ -5,6 +5,11 @@ import { stripFrontmatter } from "../../../utils/frontmatter.ts";
 import type { CustomMessage } from "../../messages.ts";
 import { expandPromptTemplate } from "../../prompt-templates.ts";
 import type { AgentSession } from "../agentsession.ts";
+import {
+  awaitPendingModelSwitch,
+  flushPendingModelProjectInstructionRefresh,
+  trackActivePromptTurn,
+} from "../model-switch-project-instructions.ts";
 import { formatTemporalContext } from "../temporal-context.ts";
 import { createProjectRuleTurnContext } from "./prompt-context.ts";
 
@@ -150,20 +155,36 @@ export async function do_sendCustomMessage<T = unknown>(
     details: message.details,
     timestamp: Date.now(),
   } satisfies CustomMessage<T>;
-  if (options?.deliverAs === "nextTurn") {
-    self._pendingNextTurnMessages.push(appMessage);
-  } else if (self.isStreaming) {
-    if (options?.deliverAs === "followUp") {
-      self.agent.followUp(appMessage);
-    } else {
-      self.agent.steer(appMessage);
-    }
-  } else if (options?.triggerTurn) {
-    await self._runAgentPrompt(appMessage);
-  } else {
+  const recordWithoutTurn = () => {
     self.agent.state.messages.push(appMessage);
     self.sessionManager.appendCustomMessageEntry(message.customType, message.content, message.display, message.details);
     self._emit({ type: "message_start", message: appMessage });
     self._emit({ type: "message_end", message: appMessage });
+  };
+  if (options?.deliverAs === "nextTurn") {
+    self._pendingNextTurnMessages.push(appMessage);
+    return;
+  }
+  if (options?.triggerTurn && !self.isStreaming) {
+    await awaitPendingModelSwitch(self);
+    try {
+      await flushPendingModelProjectInstructionRefresh(self);
+    } catch (error) {
+      // The turn cannot start, but the message must not be lost: keep it in context for the next turn.
+      recordWithoutTurn();
+      throw error;
+    }
+    // A turn may have started while this message waited for the switch; queue into it instead.
+    if (!self.isStreaming) {
+      await trackActivePromptTurn(self, () => self._runAgentPrompt(appMessage));
+      return;
+    }
+  }
+  if (!self.isStreaming) {
+    recordWithoutTurn();
+  } else if (options?.deliverAs === "followUp") {
+    self.agent.followUp(appMessage);
+  } else {
+    self.agent.steer(appMessage);
   }
 }
