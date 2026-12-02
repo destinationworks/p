@@ -97,20 +97,22 @@ The fast responder emits a short generated acknowledgement before large uncached
 
 ### Telemetry and update checks
 
-`enableInstallTelemetry` only controls the anonymous install/update ping to `https://p.pages.dev/api/report-install`. Opting out of telemetry does not disable update checks; p can still fetch `https://p.pages.dev/api/latest-version` to look for the latest version.
+`enableInstallTelemetry` only controls the anonymous, fire-and-forget install/update ping to `https://p-agent.pages.dev/api/report-install` (it also gates optional provider attribution headers). Opting out of telemetry does not disable update checks; p can still fetch `https://registry.npmjs.org/@dst0%2fp/latest` to look for the latest version published to npm, and, only when that version is newer, its release notes from `https://api.github.com/repos/dst0/p/releases/tags/v<version>`. The update check never sends a p user agent and never changes which package `p update` installs: it always reinstalls `@dst0/p`. The interactive update notice only runs when `startupNotices` is `true` (default `false`).
 
 Set `P_SKIP_VERSION_CHECK=1` to disable the p version update check. Use `--offline` or `P_OFFLINE=1` to disable all startup network operations described here, including update checks, package update checks, and install/update telemetry.
 
 ### Warnings
 
-| Setting                        | Type    | Default | Description                                                              |
-| ------------------------------ | ------- | ------- | ------------------------------------------------------------------------ |
-| `warnings.anthropicExtraUsage` | boolean | `true`  | Show a warning when Anthropic subscription auth may use paid extra usage |
+| Setting                        | Type    | Default | Description                                                                                                 |
+| ------------------------------ | ------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `warnings.anthropicExtraUsage` | boolean | `true`  | Show a warning when Anthropic subscription auth may use paid extra usage                                    |
+| `warnings.terminalNewLine`     | boolean | `true`  | Show a startup notice when Shift+Enter may submit instead of adding a new line (no kitty keyboard protocol) |
 
 ```json
 {
   "warnings": {
-    "anthropicExtraUsage": false
+    "anthropicExtraUsage": false,
+    "terminalNewLine": false
   }
 }
 ```
@@ -185,12 +187,13 @@ Model-loading and LLM-orchestrator worker-unavailable errors use an extended rec
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
 | `completionMode` | string | `"explicit_finish"` | Completion mode: `"explicit_finish"`, `"hybrid"`, or `"implicit"` |
-| `taskVerificationMode` | string | `"evidence"` | Task verification: deterministic `"evidence"`, experimental semantic `"audit"`, or `"off"`. Global setting only |
-| `completionLimits.maxTurns` | number | `64` | Maximum model turns before strict/hybrid protocol failure |
+| `taskVerification.mode` | string | `"auto"` | Verification tier policy: `"auto"`, `"light"`, `"strict"`, or `"off"`. Global setting only |
+| `taskVerification.engine` | string | `"evidence"` | STRICT engine: deterministic `"evidence"` or experimental semantic `"audit"`. Global setting only |
+| `completionLimits.maxTurns` | number | unlimited | Maximum model turns before strict/hybrid protocol failure |
 | `completionLimits.maxNoProgressTurns` | number | `5` | Maximum repair/no-progress turns before graceful failure |
 | `completionLimits.maxMalformedToolRetries` | number | `3` | Maximum malformed or truncated tool-call retries |
 | `completionLimits.maxEmptyAssistantRetries` | number | `3` | Maximum empty assistant retries |
-| `completionLimits.maxMissingFinishRetries` | number | `3` in hybrid, bounded by `maxTurns` in strict mode | Missing `finish_work` retries before hybrid fallback |
+| `completionLimits.maxMissingFinishRetries` | number | `3` in explicit_finish, `15` in hybrid | Consecutive text-only answers repaired before explicit_finish stops, or before hybrid falls back to implicit completion |
 
 p defaults to `explicit_finish`: the model must call the terminal tool `finish_work` before the run is complete. `finish_reason: "stop"` and assistant text without tool calls are not completion proof in this mode.
 
@@ -230,7 +233,7 @@ Strict CI/testing profile:
 
 `finish_work` is always available in `explicit_finish` and `hybrid`, and is not removed by `--tools`, `--exclude-tools`, or `--no-tools`.
 
-`evidence` and `audit` require `explicit_finish` when a mutating tool activates verification. The task-verification default is read only from global settings so a repository-local `.p/settings.json` cannot silently weaken or replace it. The explicit `--task-verification` CLI option overrides the global setting for one session.
+`auto` and `strict` require `explicit_finish` for their STRICT tier; LIGHT always ends on the text answer, so `light` works with any completion mode. `off` defaults to `implicit` unless `completionMode` is set explicitly. The task-verification policy is read only from global settings, so a repository-local `.p/settings.json` cannot silently weaken or replace it. The explicit `--task-verification` CLI option overrides the global setting for one session, and `/verify` overrides it for the current session. A legacy `taskVerificationMode` is migrated on load: `evidence` becomes `{ "mode": "strict" }`, `audit` becomes `{ "mode": "strict", "engine": "audit" }`, and `off` stays `off`. See [Adaptive verification tiers](usage.md#adaptive-verification-tiers).
 
 ### Message Delivery
 
@@ -368,7 +371,8 @@ See [packages.md](packages.md) for package management details.
   },
   "enabledModels": ["claude-*", "gpt-4o"],
   "warnings": {
-    "anthropicExtraUsage": true
+    "anthropicExtraUsage": true,
+    "terminalNewLine": true
   },
   "packages": ["p-skills"]
 }

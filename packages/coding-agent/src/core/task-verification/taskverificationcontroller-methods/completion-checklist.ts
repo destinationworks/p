@@ -7,7 +7,16 @@ import {
 } from "../critical-proof-source-output-revalidation.ts";
 import { evidenceCriticalProofRequirement, formatEvidenceCriticalProofGuidance } from "../evidence-critical-proof.ts";
 import { criticalProofDiscoveryFailureMessage } from "../evidence-critical-proof-observation.ts";
-import { normalizeRequirementSourcePath } from "../referenced-requirement-sources.ts";
+import {
+  activeRequirementSourceCandidateCatalog,
+  activeRequirementSourceCandidates,
+  normalizeRequirementSourcePath,
+} from "../referenced-requirement-sources.ts";
+import {
+  citedRequirementSourceOverflowMessage,
+  criticalProofBoundaryOverflowMessage,
+} from "../requirement-source-candidate-catalog.ts";
+import { citedRequirementSourcePaths } from "../requirement-source-citation-index.ts";
 import { emptyReadiness } from "../state-factories.ts";
 import type { TaskVerificationController } from "../taskverificationcontroller.ts";
 import type {
@@ -16,7 +25,7 @@ import type {
   TaskVerificationCriticalProofObligation,
   VerificationResult,
 } from "../types.ts";
-import { declareCriticalProofSourceOutputs } from "./critical-proof-source-output.ts";
+import { declareCriticalProofSourceOutputs, nonAuthoritativeSourceOutputNote } from "./critical-proof-source-output.ts";
 import { selectCriticalProofSources } from "./evidence-critical-proof-selection.ts";
 
 const EXACT_FINAL_BYTE_PATTERN =
@@ -61,17 +70,24 @@ export function recordCompletionChecklist(
   if (selectionError) return self.rejected(selectionError);
   const sourceOutputError = declareCriticalProofSourceOutputs(self, input.source_output_paths, normalized);
   if (sourceOutputError) return self.rejected(sourceOutputError);
+  const sourceOutputNote = nonAuthoritativeSourceOutputNote(self, input.source_output_paths);
   if (recoveringSourceOutput) self.restoreError = frozenSourceOutputRestoreError(self);
   const discoveryFailure = criticalProofDiscoveryFailureMessage(self);
   if (discoveryFailure) return self.rejected(discoveryFailure);
-  if (self.state.criticalProofObligationOverflow) return self.rejected(criticalProofOverflowMessage());
+  if (self.state.criticalProofObligationOverflow) return self.rejected(criticalProofOverflowMessage(self));
   const missingObligation = (self.state.criticalProofObligations ?? []).find(
     (obligation) => !checklistCoversCriticalProof(normalized, obligation),
   );
   if (missingObligation) return self.rejected(missingCriticalProofMessage(missingObligation));
   if (existing && sameStrings(existing.sourcePromptIds, sourcePromptIds)) {
     if (sameStrings(existing.criteria, normalized)) {
-      return self.updated("The current completion checklist is already recorded; continue with implementation.", false);
+      return self.updated(
+        withNote(
+          "The current completion checklist is already recorded; continue with implementation.",
+          sourceOutputNote,
+        ),
+        false,
+      );
     }
     const existingMissesNewObligation = (self.state.criticalProofObligations ?? []).some(
       (obligation) => !checklistCoversCriticalProof(existing.criteria, obligation),
@@ -97,9 +113,16 @@ export function recordCompletionChecklist(
   };
   self.persistState();
   return self.updated(
-    `Completion checklist recorded with ${normalized.length} behavioral check${normalized.length === 1 ? "" : "s"}.`,
+    withNote(
+      `Completion checklist recorded with ${normalized.length} behavioral check${normalized.length === 1 ? "" : "s"}.`,
+      sourceOutputNote,
+    ),
     false,
   );
+}
+
+function withNote(message: string, note: string | undefined): string {
+  return note ? `${message} ${note}` : message;
 }
 
 export function evidenceMutationChecklistGate(
@@ -173,7 +196,7 @@ export function formatCompletionChecklist(self: TaskVerificationController): str
 function currentChecklistError(self: TaskVerificationController): string | undefined {
   const discoveryFailure = criticalProofDiscoveryFailureMessage(self);
   if (discoveryFailure) return discoveryFailure;
-  if (self.state.criticalProofObligationOverflow) return criticalProofOverflowMessage();
+  if (self.state.criticalProofObligationOverflow) return criticalProofOverflowMessage(self);
   const checklist = self.state.completionChecklist;
   if (!checklist || !sameStrings(checklist.sourcePromptIds, currentSourcePromptIds(self))) {
     return 'record one completion checklist after discovery with record_task_verification action "record_completion_checklist" before the first matching mutation';
@@ -199,6 +222,16 @@ function missingCriticalProofMessage(obligation: TaskVerificationCriticalProofOb
   return `The authoritative source ${obligation.sourcePath} introduces a bounded critical boundary. Keep the existing checklist and append: ${criterion}.`;
 }
 
-function criticalProofOverflowMessage(): string {
-  return "More than four distinct critical proof boundaries were discovered, or the authoritative source catalog exceeds its eight-source limit. Ask the user to narrow the authoritative source set before mutation.";
+function criticalProofOverflowMessage(self: TaskVerificationController): string {
+  const catalog = activeRequirementSourceCandidateCatalog(
+    self.state.taskPrompts ?? [],
+    self.state.criticalProofDeauthorizedSourcePaths,
+  );
+  if (catalog.overflow) {
+    const prompts = self.state.taskPrompts ?? [];
+    const referenced = activeRequirementSourceCandidates(prompts, self.state.criticalProofDeauthorizedSourcePaths);
+    return citedRequirementSourceOverflowMessage(catalog, citedRequirementSourcePaths(prompts, referenced).size);
+  }
+  const selectedPaths = (self.state.criticalProofSourceSelections ?? []).map((selection) => selection.sourcePath);
+  return criticalProofBoundaryOverflowMessage(selectedPaths);
 }

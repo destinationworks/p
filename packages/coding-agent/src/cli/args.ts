@@ -4,14 +4,15 @@ import { parseRunBudgetArgument, type RunBudgetPolicy } from "../core/run-budget
 import {
   COMPLETION_MODE_LABELS,
   isProjectInstructionMode,
-  isTaskVerificationMode,
+  isTaskVerificationSelection,
   isValidThinkingLevel,
   PROJECT_INSTRUCTION_MODES,
   type ProjectInstructionDeliveryMode,
   parseCompletionMode,
+  parseNonNegativeIntegerFlag,
   parsePositiveIntegerFlag,
-  TASK_VERIFICATION_MODES,
-  type TaskVerificationMode,
+  TASK_VERIFICATION_SELECTIONS,
+  type TaskVerificationSelection,
 } from "./argument-values.ts";
 
 export { printHelp } from "./args-help.ts";
@@ -29,7 +30,8 @@ export interface Args {
   runBudget?: RunBudgetPolicy;
   completionMode?: CompletionMode;
   projectInstructionMode?: ProjectInstructionDeliveryMode;
-  taskVerificationMode?: TaskVerificationMode;
+  projectInstructionStartupDeadline?: number;
+  taskVerificationMode?: TaskVerificationSelection;
   projectInstructionCompilerModel?: string;
   continue?: boolean;
   resume?: boolean;
@@ -188,16 +190,26 @@ export function parseArgs(args: string[]): Args {
           message: "--project-instruction-compiler-model requires a provider/id value",
         });
       } else result.projectInstructionCompilerModel = args[++i];
+    } else if (arg === "--project-instruction-startup-deadline") {
+      const deadline = parseNonNegativeIntegerFlag(args[++i] ?? "");
+      if (deadline === undefined) {
+        result.diagnostics.push({
+          type: "error",
+          message: `--project-instruction-startup-deadline requires a non-negative integer (0 to disable), got "${args[i] ?? ""}"`,
+        });
+      } else {
+        result.projectInstructionStartupDeadline = deadline;
+      }
     } else if (arg === "--task-verification") {
       const mode = args[i + 1];
-      if (mode && !mode.startsWith("-") && isTaskVerificationMode(mode)) {
+      if (mode && !mode.startsWith("-") && isTaskVerificationSelection(mode)) {
         result.taskVerificationMode = mode;
         i++;
       } else {
         if (mode && !mode.startsWith("-")) i++;
         result.diagnostics.push({
           type: "error",
-          message: `--task-verification requires one of: ${TASK_VERIFICATION_MODES.join(", ")}`,
+          message: `--task-verification requires one of: ${TASK_VERIFICATION_SELECTIONS.join(", ")}`,
         });
       }
     } else if (arg === "--completion-mode" && i + 1 < args.length) {

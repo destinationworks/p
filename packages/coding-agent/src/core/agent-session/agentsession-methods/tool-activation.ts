@@ -3,7 +3,16 @@ import type { Model } from "@dst0/p-ai";
 import { selectProjectInstructionPromptForTools } from "../../project-instructions/index.ts";
 import { buildSystemPrompt } from "../../system-prompt.ts";
 import { reconcileTaskVerificationRuntime } from "../../task-verification-session-runtime.ts";
+import {
+  forcesImplicitCompletion,
+  isLightTierActive,
+  verificationToolGuidelines,
+} from "../../task-verification-tier-session.ts";
 import type { AgentSession } from "../agentsession.ts";
+import {
+  isCompiledProjectInstructionFallbackActive,
+  resolveProjectInstructionDelivery,
+} from "../project-instruction-fallback-delivery.ts";
 
 export function do_setActiveToolsByName(self: AgentSession, toolNames: string[]): void {
   const reconciledToolNames = reconcileTaskVerificationRuntime(self, toolNames);
@@ -96,6 +105,7 @@ export function do__getEffectiveCompletionModeForActiveTools(
   self: AgentSession,
   activeToolCount: number,
 ): CompletionMode {
+  if (forcesImplicitCompletion(self)) return "implicit";
   return activeToolCount === 0 && self._completionMode !== "implicit" ? "implicit" : self._completionMode;
 }
 
@@ -134,13 +144,26 @@ export function do__rebuildSystemPrompt(
 
     const toolGuidelines = self._toolPromptGuidelines.get(name);
     if (toolGuidelines) {
-      promptGuidelines.push(...toolGuidelines);
+      promptGuidelines.push(...verificationToolGuidelines(self, toolGuidelines));
     }
   }
   if (completionMode !== "implicit") {
     toolSnippets[FINISH_WORK_TOOL_NAME] =
       "finish_work({ status, summary, verification_token?, files_changed?, tests_run?, remaining_work?, notes? }): explicitly terminate the task with the final status and user-visible summary";
   }
+  // Deferred tools (see do__refreshToolRegistry): registered, non-builtin, would auto-activate but for
+  // the current tier/setting. Listed compactly so the model knows to tool_search for them instead of
+  // assuming they don't exist.
+  const activeToolNameSet = new Set(validToolNames);
+  const deferredTools = Array.from(self._toolDefinitions.entries())
+    .filter(
+      ([name, entry]) =>
+        entry.sourceInfo.source !== "builtin" &&
+        self._toolPromptSnippets.has(name) &&
+        !entry.definition.alwaysActive &&
+        !activeToolNameSet.has(name),
+    )
+    .map(([name, entry]) => ({ name, description: entry.definition.description }));
 
   const loaderSystemPrompt = self._resourceLoader.getSystemPrompt();
   const loaderAppendSystemPrompt = self._resourceLoader.getAppendSystemPrompt();
@@ -151,15 +174,20 @@ export function do__rebuildSystemPrompt(
   const loadedSkills = self._resourceLoader.getSkills().skills;
   const loadedContextFiles = self._resourceLoader.getAgentsFiles().agentsFiles;
   const preparedProjectInstructions = self._projectInstructions.state.current;
+  const delivery = resolveProjectInstructionDelivery(self);
+  // A mid-run rebuild (e.g. tool activation) cannot reach the running model; the next turn start applies it.
+  if (!self.isStreaming) {
+    self._projectInstructionFallbackPromptActive = isCompiledProjectInstructionFallbackActive(self);
+  }
   const projectInstructions =
-    self._projectInstructionMode === "compiled" && preparedProjectInstructions
+    delivery === "compiled" && preparedProjectInstructions
       ? selectProjectInstructionPromptForTools(preparedProjectInstructions, validToolNames)
       : undefined;
 
   self._baseSystemPromptOptions = {
     cwd: self._cwd,
     skills: loadedSkills,
-    contextFiles: self._projectInstructionMode === "legacy" ? loadedContextFiles : [],
+    contextFiles: delivery === "legacy" ? loadedContextFiles : [],
     projectInstructions,
     customPrompt: loaderSystemPrompt,
     appendSystemPrompt: appendSystemPrompt || undefined,
@@ -168,6 +196,9 @@ export function do__rebuildSystemPrompt(
     promptGuidelines,
     completionMode,
     taskVerificationMode: self._taskVerificationMode,
+    verificationTier: completionMode === "implicit" && isLightTierActive(self) ? "light" : undefined,
+    zeroEffectTextCompletion: self._taskVerificationRuntime?.tier.policy === "auto",
+    deferredTools,
   };
   return buildSystemPrompt(self._baseSystemPromptOptions);
 }

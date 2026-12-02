@@ -1,0 +1,36 @@
+# 2026-12-02 — The compaction threshold must keep provider usage; an estimate-only threshold was rejected
+
+- **Status:** Resolved
+- **Task/context:** An uncommitted change from 2026-10-04 sat for two months in the main `p` checkout (the `.changes/fix-auto-compaction-stale-usage.json` fragment and edits to `branch-summary.ts`, `session-forking.ts` and three test files). It claimed to stop "stale provider usage" from re-triggering auto-compaction right after a compacted turn. It was finally reviewed before landing.
+- **Unexpected observation or failure:** The change went further than its stated aim. It made `do_checkCompaction` and `do_getContextUsage` use only the local prompt estimate (about 4 characters per token, with no tool schemas in the context-usage figure), even when no compaction had happened. To pass, it rewrote the regression test for the deliberate cache-hot preflight to expect no compaction while the provider reported 31,956 of a 32,768-token window.
+- **Evidence:**
+  - Commit `26f2412fb` ("preflight compact cache-hot prompts", 2026-06-29) added the provider-usage threshold on purpose, together with its test in `test/suite/agent-session-compaction.test.ts`.
+  - Pre-compaction usage was already excluded:
+    - `getLastAssistantUsageInfo` (`message-selection.ts`) only counts usage after the latest compaction.
+    - `do_checkCompaction` requires more than one reliable post-compaction assistant usage, or an error stop, before it trusts provider usage.
+  - The new "stale usage" test did not reproduce stale data. It injected fresh post-compaction usage (90k and 95k in a 100k window), and compacting on that is correct.
+  - Run against `main`'s source, five of the rewritten tests failed. Those failures only showed that the tests now asserted the new behaviour, not that a bug existed.
+- **Approaches tried:**
+  - **Attempt:** Land the change as written, in a fresh worktree from `main`, with its tests.
+    - **Outcome:** Did not work
+    - **Why:** An independent Opus review returned RED, and a manual check confirmed it:
+      - it removes the cache-hot preflight;
+      - it drops the rule that an error stop uses provider usage;
+      - the footer percentage now silently undercounts;
+      - the live mini-pc test lost its production hooks (`onPayload`, `onResponse`, `transformContext`).
+  - **Attempt:** Keep only the parts that are useful on their own.
+    - **Outcome:** Partial
+    - **Why:** The only independent part was the live mini-pc test's connection settings. The server now serves only HTTPS: plain `http://192.168.8.167:11450/v1` gets no connection, and `/v1/models` without a bearer key returns 401. But the test's model `multi-46` is no longer served (`/v1/models` lists no such id), so the test cannot run either way, and an unverifiable test edit was not landed.
+- **Root cause:** The local estimate undercounts real prompts, for example random filler text that tokenizes at well under 4 characters per token, plus tool schemas and the system prompt. Provider usage is the measured value. Replacing it with the estimate makes the threshold agree with the estimate instead of with what the model actually received, so compaction would start late and depend on reactive overflow recovery (at most 3 attempts, and only when the error text matches a known overflow pattern).
+- **Resolution:** The change was discarded on 2026-12-02. `do_checkCompaction` keeps `max(prompt estimate, provider usage + trailing tokens)` under the existing reliability rules.
+- **Verification:**
+  - `main`'s compaction suite, including the cache-hot preflight test, is unchanged.
+  - The rejected change's tests went from passing (with the change) to five failures on `main`'s source, which shows they only encoded the new behaviour.
+- **Prevention/follow-up:**
+  - Before changing compaction thresholds, reproduce the symptom with real provider usage (a live run or a recorded session), not with injected usage numbers.
+  - A change that flips an existing regression test needs that test's origin commit read first.
+  - The opt-in live tests `agent-session-real-mini-pc-compaction.test.ts` and `agent-session-real-state-update.test.ts` still default to `http://` without an API key. They need an HTTPS default, an API-key variable and a model that the server actually serves before they can run again.
+- **Reusable learning:**
+  - Provider-reported usage is the ground truth for context pressure. Use the local estimate only as a lower bound or when no reliable usage exists.
+  - A test that has to be inverted for a fix to pass is evidence against the fix until its original intent is understood.
+- **References:** `packages/coding-agent/src/core/agent-session/agentsession-methods/branch-summary.ts` (`do_checkCompaction`), `session-forking.ts` (`do_getContextUsage`), commit `26f2412fb`, `test/suite/agent-session-compaction.test.ts` ("uses reliable provider usage to preflight compact before overflowing a cache-hot prompt"), `packages/coding-agent/src/core/compaction/compaction/message-selection.ts`.

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { INDEXING_SERVICE_REINSTALL_FILE, INDEXING_SERVICE_STATUS_FILE } from "../src/core/indexing-service.ts";
 import { computeIndexingVersion } from "../src/core/indexing-version.ts";
 
 const temporaryDirectories: string[] = [];
@@ -29,7 +30,11 @@ function populateMockFiles(root: string): void {
     ["packages/coding-agent/dist/core/indexing-service.js", "export const indexingService = true;\n"],
     ["packages/coding-agent/dist/core/indexed-repos.js", "export const indexedRepos = true;\n"],
     ["scripts/install-indexing-service.js", "console.log('install');\n"],
+    ["scripts/indexing-semantic-smoke-runner.js", "export const bounded = true;\n"],
+    ["scripts/central-install-snapshot.js", "export const snapshot = true;\n"],
+    ["scripts/central-install-transaction.sh", "run_transaction() { :; }\n"],
     ["scripts/indexing-qdrant-assets.js", "export const qdrant = true;\n"],
+    ["scripts/indexing-service-log-archive.js", "export const archive = true;\n"],
     ["scripts/indexing-reinstall-lock.js", "export const lock = true;\n"],
     ["scripts/indexing-reinstall-transaction.sh", "begin_transaction() { :; }\n"],
     ["scripts/indexing-device-selection.sh", "select_indexing_device() { :; }\n"],
@@ -83,9 +88,13 @@ describe("computeIndexingVersion", () => {
   it.each([
     "packages/coding-agent/dist/core/indexing-service.js",
     "scripts/indexing-qdrant-assets.js",
+    "scripts/indexing-service-log-archive.js",
     "scripts/indexing-reinstall-lock.js",
     "scripts/indexing-reinstall-transaction.sh",
     "scripts/install-indexing-service.js",
+    "scripts/indexing-semantic-smoke-runner.js",
+    "scripts/central-install-snapshot.js",
+    "scripts/central-install-transaction.sh",
     "scripts/indexing-device-selection.sh",
   ])("changes the hash when runtime input %s changes", (relativePath) => {
     const root = createMockProjectRoot();
@@ -263,8 +272,6 @@ describe("compute-indexing-version.js script", () => {
 
 describe("indexing version in status data", () => {
   it("exports the status and reinstall file constants", () => {
-    const { INDEXING_SERVICE_STATUS_FILE, INDEXING_SERVICE_REINSTALL_FILE } =
-      require("../src/core/indexing-service.ts");
     expect(INDEXING_SERVICE_STATUS_FILE).toBe("indexing-service-status.json");
     expect(INDEXING_SERVICE_REINSTALL_FILE).toBe("indexing-service-reinstall.json");
   });

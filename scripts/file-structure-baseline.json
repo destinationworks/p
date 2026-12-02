@@ -13,7 +13,7 @@
   },
   "packages/agent/src/harness/skills.ts": {
     "classes": 0,
-    "lines": 375
+    "lines": 374
   },
   "packages/agent/src/harness/types.ts": {
     "classes": 6,
@@ -29,7 +29,7 @@
   },
   "packages/agent/src/types.ts": {
     "classes": 0,
-    "lines": 508
+    "lines": 488
   },
   "packages/agent/test/agent-loop.test.ts": {
     "classes": 1,
@@ -208,8 +208,8 @@
     "lines": 59
   },
   "packages/code-index/embedding_server.py": {
-    "classes": 2,
-    "lines": 803
+    "classes": 1,
+    "lines": 798
   },
   "packages/code-index/resource_manager.py": {
     "classes": 2,
@@ -329,7 +329,7 @@
   },
   "packages/coding-agent/src/core/extensions/types.ts": {
     "classes": 0,
-    "lines": 1635
+    "lines": 1443
   },
   "packages/coding-agent/src/core/keybindings.ts": {
     "classes": 1,
@@ -345,7 +345,7 @@
   },
   "packages/coding-agent/src/core/skills.ts": {
     "classes": 0,
-    "lines": 487
+    "lines": 442
   },
   "packages/coding-agent/src/core/tools/bash.ts": {
     "classes": 1,
@@ -465,7 +465,7 @@
   },
   "packages/coding-agent/test/config.test.ts": {
     "classes": 0,
-    "lines": 454
+    "lines": 379
   },
   "packages/coding-agent/test/extensions-discovery.test.ts": {
     "classes": 0,
@@ -481,7 +481,7 @@
   },
   "packages/coding-agent/test/footer-width.test.ts": {
     "classes": 0,
-    "lines": 432
+    "lines": 431
   },
   "packages/coding-agent/test/git-update.test.ts": {
     "classes": 0,
@@ -513,7 +513,7 @@
   },
   "packages/coding-agent/test/package-command-paths.test.ts": {
     "classes": 0,
-    "lines": 594
+    "lines": 440
   },
   "packages/coding-agent/test/package-manager.test.ts": {
     "classes": 1,
@@ -553,7 +553,7 @@
   },
   "packages/coding-agent/test/settings-manager.test.ts": {
     "classes": 0,
-    "lines": 606
+    "lines": 595
   },
   "packages/coding-agent/test/show-harness-messages.test.ts": {
     "classes": 0,
@@ -713,7 +713,7 @@
   },
   "scripts/install-indexing-service.js": {
     "classes": 0,
-    "lines": 561
+    "lines": 556
   },
   "scripts/p-cache-26-turn-smoke.js": {
     "classes": 0,

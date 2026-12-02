@@ -45,29 +45,41 @@
 
 - Before any side-effecting install, relink, daemon, release, or benchmark command in a multi-worktree repository, print and verify the absolute `pwd`, branch, and intended checkout; never rely on the session's inherited cwd.
 - After code changes (not docs): `npm run check` (full output, no tail). Fix all errors, warnings, and infos before committing. Does not run tests.
-- Never run `npm run build` or `npm test` unless requested by the user.
+- Never run `npm run build` or `npm test` unless requested by the user. Sole exception: run `npm run build` inside the test checkout before `./test.sh` / `npm run test:unit`, exactly as CI does (see the fresh-worktree rule below).
 - Never run the full vitest suite directly: it includes e2e tests that activate when endpoint/auth env vars are present. For all non-e2e tests, run `npm run test:unit` from the repo root. Otherwise run specific tests from the package root: `node ../../node_modules/vitest/dist/cli.js --run test/specific.test.ts`.
 - Do not run `npm run test:unit` inside a wrapper with a fixed deadline shorter than the suite. `test.sh` temporarily moves `~/.p/agent/auth.json`; after any interrupted run, verify the primary and `.bak` paths and restore the intact mode-`0600` backup only when the primary is absent.
 - Run `./test.sh` directly with output redirected to a temporary active log; do not route it through lean-ctx's bounded CLI wrapper. Compress the closed log with Brotli Q6 after the process exits.
+- In a fresh worktree, run `npm ci --ignore-scripts` and then `npm run build` in that worktree before the full `./test.sh`, and rebuild after changing package sources: extensions and the indexing reinstall tests load built `packages/*/dist`. `./test.sh` fails before touching `auth.json` when a required entrypoint is missing or its `dist` is a symlink (`scripts/check-test-dist.js`). The build also regenerates the tracked `packages/site/src/docsData.json` from `packages/coding-agent/docs`; a diff there means a docs change landed without it, so commit the regenerated file. `./reinstall.sh` builds `dist` only in the centralized runtime under `~/.p/install`, never in the source checkout; do not symlink that `dist` (runtime provenance rejects a daemon outside the worktree) or copy it (it is the committed snapshot, not the code under test, and needs a global reinstall first). Commit checked source before `./reinstall.sh`, and verify shared CLI/daemon ownership before relinking.
+- After editing `packages/coding-agent/docs` (`docs.json` or any top-level `*.md`), run `node scripts/build-site-docs.js` and commit the regenerated `packages/site/src/docsData.json` in the same change. `npm run check:site-docs` (part of `npm run check`, and a CI step that runs before the build) fails and names each drifted doc otherwise. Any new check that compares a build-generated tracked file with git must run in CI before `npm run build`, which rewrites the file.
+- The code-index Python tests run through `scripts/code-index-python-tests.js`, which uses `P_CODE_INDEX_TEST_PYTHON`, else `python3` when it imports numpy, else the managed indexing venv, and otherwise fails listing each rejected interpreter. A host `python3` upgrade can drop numpy; point the override at an interpreter with `packages/code-index/requirements.txt` pins rather than skipping the tests.
 - Poll running background tasks with reasonable intervals that approximately equal to ETA ot reasonably smaller when closer progress monitoring is absolutely necessary. But not repeatedly in tight loops. Hard-Rely on reactive completion messages instead.
 - After restarting a live `p` run, rediscover and identity-bind its newest session JSONL before monitoring; never infer a stall from the previous process's log.
+- Installer smoke checks must bound the entire child process group and require child exit; a printed success line does not prove cleanup completed.
 
 ## Test Quality & Adversarial Review
 
 - Tests must never be added solely as mechanical line-fillers to pass coverage gates (`scripts/check-changed-coverage.js`). Tests must meaningfully verify domain logic, invariant preservation, realistic crash recovery, positive cases, negative cases, and edge cases.
+- A mocked `process.exit` must throw a sentinel error, never be a no-op, so the code under test stops like a real exit. Tests must not leave unawaited work behind: a promise started in a constructor (for example the Qdrant client's version check, disabled for `packages/code-index` tests by `test/setup-qdrant-client-without-version-check.ts`) can write to the console after the test and its spies are gone, which fails CI as `EnvironmentTeardownError: Closing rpc while "onUserConsoleLog" was pending`.
 - Successful-state fixtures must use canonical runtime types and supported effect domains. Reserve deliberately invalid metadata for explicit rejection tests; never cast it into a success or freshness fixture merely to reach a branch.
 - Never create generic, catch-all, or branch-filler test files (e.g. `branches.test.ts`, `coverage.test.ts`). Organize all tests into descriptively named files grouped by domain, feature responsibility, and lifecycle semantics.
 - Strive for 100% branch coverage across all tested modules. Exercise real operational permutations: optional configuration hooks, fallback dispatcher chains, default parameter paths, and event sequences with and without initial lifecycle triggers.
 - When investigating uncovered lines reported by `check-changed-coverage.js`, never bypass them or write superficial mocks. Always investigate why the branch was unexercised (e.g. realistic repository fixture setup such as `.git/config` remotes, real abort signals, default environment/argument paths, fatal error transitions) and write genuine tests exercising the domain behavior.
 - Bug fixes must start with a reproducible failing regression test before writing the fix. Any bugs discovered during test authoring, coverage expansion, or refactoring must be fixed with dedicated regressions, explicitly documented in the PR description, and reported directly to the user in the session summary.
+- For cancellation code, test abort before invocation, synchronously during invocation before listener registration, and after awaited work; a late-only abort test cannot prove the registration race is closed.
 - When a serialization contract requires both a terminal delimiter and rejection of any truncation, add a focused regression that removes exactly the final delimiter byte. Removing a whole record or payload is not equivalent evidence for that boundary.
 - For non-trivial features, bug fixes, or test additions, automatically spawn an adversarial test-critic subagent to review the tests. The critic must evaluate whether the suite verifies real behavior vs artificial line coverage, identifies missing edge cases, and flags fragile/vacuous tests before work is completed.
+- Every changed `packages/*/src/**/*.ts` file needs an LCOV record, so a change to an interface-only file (for example `packages/tui/src/terminal/types.ts`, which no test loads at runtime) fails `scripts/check-changed-coverage.js` with `Missing LCOV records`. Keep such files untouched and express optional capabilities structurally with a runtime-loaded type guard in the consumer.
 - Never use `/* v8 ignore */` or coverage comments to bypass coverage gates. All code in the repository must be reachable and exercised by tests; dead or unreachable code must be deleted rather than kept or suppressed (except rare compiler/type-exhaustiveness edge cases where a branch is syntactically required but provably unreachable at runtime).
 - If you create or modify a test file, run it and iterate on test or implementation until it passes.
 - When adding a test under `scripts/`, inspect the root npm test scripts; if its parent suite enumerates files explicitly, add the new file in the same change and run that parent script at least once.
 - Temporary release Git fixtures that recursively delete repositories, remotes, or clones must disable repository-local automatic and detached maintenance/GC unless the test explicitly owns and joins that background lifecycle.
 - Successful child-process regressions must give their kill timeout measured full-suite load margin rather than setting it near the focused runtime.
+- Certified benchmark proxy completion deadlines must cover the bounded startup, preflight, or task-cell budget; a fixed short proxy timeout can silently invalidate a slow real-model comparison before the agent's own deadline.
+- Fake child processes with fixed PIDs must stub process-group signaling and liveness calls; never let a unit test send real signals to a host process group.
+- Symlink security tests must prove link creation occurred or explicitly skip on an unsupported capability; never let a missing link make the assertion pass vacuously.
+- Visual snapshot tests that trigger asynchronous UI work must await the feature's completion signal before capturing the viewport; a fixed sleep is not proof that autocomplete or rendering finished.
 - For `packages/coding-agent/test/suite/`, use `test/suite/harness.ts` + the faux provider. No real provider APIs, keys, or paid tokens.
+- Tests must never write to the real `~/.p/agent`. `packages/coding-agent` Vitest setup (`test/vitest-setup-isolated-agent-dir.ts`) points `P_CODING_AGENT_DIR` at a per-file temp dir and clears `P_CODING_AGENT_SESSION_DIR`; `test/agent-dir-test-isolation.test.ts` guards it. Do not bypass it, and restore these variables after deleting or overriding them.
 - Put issue-specific regressions under `packages/coding-agent/test/suite/regressions/` named `<issue-number>-<short-slug>.test.ts`.
 
 ## Version Bump
@@ -79,6 +91,7 @@
 - For ad-hoc scripts, `write` them to a temp file (e.g. `/tmp`), run, edit if needed, remove when done. Don't embed multi-line scripts in `bash` commands.
 - Always commit and push changes unless the user asks not to.
 - `./reinstall.sh` is mandatory after code changes. Never use `npm run build` + `npm link` manually. The script handles build, relink, and verification in one step:
+  - Run it from a clean committed source checkout. It stages that exact commit under `~/.p/install/versions/` and executes the actual install there; never globally link `p` or launch its daemon from a mutable development checkout. A per-home install lock serializes global CLI/service changes even with different `P_CODING_AGENT_DIR` values. Keep `~/.p/agent` and Qdrant data separate from installed code.
   1. Hydrates monorepo dependencies (`npm install --ignore-scripts`) and builds all packages (`npm run build`).
   2. Relinks `p` CLI across all global npm prefix locations on `PATH` and verifies version match & compaction settings.
   3. Computes the indexing runtime version hash (`NEW_INDEXING_VERSION`) and compares it against the running daemon's `OLD_INDEXING_VERSION` in `~/.p/agent/indexing-service-status.json`.
@@ -90,12 +103,14 @@
 - `computeIndexingVersion()` in `packages/coding-agent/src/core/indexing-service.ts` calculates a deterministic SHA-256 hash of all indexing runtime files (daemon core `indexing*.ts`/`js` modules, `code-index` build/Python/config files, installer scripts); `./reinstall.sh` uses it to skip unnecessary daemon restarts and vector-store rebuilds safely.
 - Package version bumps (`scripts/version-bump.js`) must NEVER modify source files in `packages/code-index/src/` or invalidate `computeIndexingVersion()`. Release version bumps only update `package.json` and `package-lock.json`.
 - When adding or modifying indexing files, run `node ../../node_modules/vitest/dist/cli.js --run test/indexing-version.test.ts` from `packages/coding-agent` to verify test coverage. Any new indexing daemon module matching `packages/coding-agent/src/core/indexing*` is automatically tracked by `computeIndexingVersion()`.
+- New indexing installer scripts under `scripts/` must also be added to the explicit installer input list in `indexing-version.ts` and its hash regression test.
 
 ## Dependency and Install Security
 
 - Treat npm dep and lockfile changes as reviewed code. Direct external deps stay pinned to exact versions.
 - Hydrate/update locally with `npm install --ignore-scripts`; clean/CI-style with `npm ci --ignore-scripts`. Don't run lifecycle scripts unless the user asks.
 - If dep metadata changes, refresh `package-lock.json` with `npm install --package-lock-only --ignore-scripts`.
+- For simple workspace file operations, use Node filesystem APIs with explicit asset selection instead of adding a shell-command wrapper; test the output layout and missing-source failures.
 - If `packages/coding-agent/npm-shrinkwrap.json` needs regen, run `node scripts/generate-coding-agent-shrinkwrap.js` (verify with `--check` or `npm run check`). New deps with lifecycle scripts require review and an explicit allowlist entry in that script; never add one silently.
 - Pre-commit blocks lockfile commits unless `P_ALLOW_LOCKFILE_CHANGE=1`. Don't bypass unless the user wants the lockfile change committed.
 
@@ -173,6 +188,8 @@ When closing issues via commit:
 Location: `packages/*/CHANGELOG.md` (one per package).
 
 Release-note inputs live in `.changes/*.json`. Every commit that changes releasable package or release-tool behavior must add or update a fragment in the same commit. A fragment names every affected changelog package, one canonical changelog category, and a specific single-line user-facing summary. Use `type: "None"` only with a concrete single-line reason for a deliberately non-user-facing change. The automated release audit binds each policy-era commit to the fragment IDs and content hashes, and the release transaction aggregates normal fragments into changelogs and removes the consumed files. Do not use an older unrelated fragment to cover a later commit. This proves deterministic package coverage, not the truth of arbitrary prose; reviewers remain responsible for the semantic accuracy of summaries and exemptions during normal PR review.
+
+The required CI job runs `scripts/release-pr-fragment-policy.js` against the PR base and applies the same per-commit rule to the squash-merge diff: every affected changelog package (`agent`, `ai`, `coding-agent`, `tui`; `code-index` and release-tool paths map to `coding-agent`) needs a new top-level fragment, and existing fragments cannot be edited or deleted. A PR merged without this gate cannot be fixed by a later fragment; it needs a reviewed historical exception. Test-only, refactor-only, or dependency-bump PRs under `packages/` still count as material: add a fragment with `type: "None"` and a concrete one-line reason (bot PRs need a maintainer to push that fragment before merge). The historical exception list covers only commits merged before this gate existed; do not add new entries for post-gate commits.
 
 Sections under `## [Unreleased]`: `### Breaking Changes` (API changes requiring migration), `### Added`, `### Changed`, `### Fixed`, `### Removed`.
 
@@ -336,6 +353,8 @@ These rules are the portable minimum for Destination Works repositories. Reposit
 - Self-hosted workflows must target verified organization runner labels, check prerequisites early, and prefer runner-local/preinstalled toolchains and caches over dynamic marketplace installers or billing-dependent artifact/cache services.
 - Prove self-hosted readiness as the runner service account with its real non-interactive `HOME`, `PATH`, permissions, working directory, and any runner-managed persisted environment snapshot; an administrator's shell or manually constructed environment is not equivalent to a real workflow job.
 - Prerequisite probes must exercise the concrete subcommands and capabilities the job invokes, not infer support only from a parent runtime's major version.
+- Self-hosted runner users have no privilege escalation: jobs must never call `sudo` or `apt-get`. Verify each required system tool with a non-privileged `command -v` step that fails with an `::error::` naming the tool, and have the runner administrator preinstall it. Install a dependency's native build headers only when the job actually compiles it (`npm ci --ignore-scripts` never does).
+- GitHub-hosted runners are allowed only where they cost nothing: standard labels (never larger runners) in a public repository. `build-check-test` overflows to `ubuntu-24.04` through the `select-runner` job (`scripts/select-ci-runner.js`, policy in `docs/ci-runners.md`); keep a dependent required check on `!cancelled()` with a literal self-hosted fallback, because a skipped required check reports success, and keep `CI_HOSTED_RUNNER_POLICY=never` in the selector's job `if:` so self-hosted CI can run without any GitHub-hosted runner. Guard any hosted-only `sudo` step with `runner.environment == 'github-hosted'`.
 - Runner services must restart after unexpected failure and terminate the complete job process group; for systemd, use `Restart=on-failure` and `KillMode=control-group`. Bound build/test parallelism to the shared host's measured memory budget and provision recovery swap without treating swap as permission for unbounded concurrency.
 - Run unrelated repository or organization runner services under distinct Unix service accounts so user-scoped signals and cleanup cannot cross repository boundaries. After a runner migration, disable superseded services and watchdogs immediately; never leave a deleted registration in an automatic restart loop.
 - Containers that bind-mount a reusable self-hosted worktree must write generated files as the runner UID/GID, or normalize ownership before exit even on failure. Prove a subsequent clean checkout can remove prior outputs.
@@ -359,3 +378,7 @@ These rules are the portable minimum for Destination Works repositories. Reposit
 - Rehearse backup/restore and rollback through safe isolated commands that produce inspectable evidence; documentation-string checks alone are not operational proof.
 
 <!-- /destinationworks-universal-agent-baseline:v1 -->
+
+## Workflow Guidelines
+
+- **Worktree Cleanup**: Once a pull request is merged, always remove its temporary git worktree (`git worktree remove <path>`) and prune stale tracking (`git worktree prune`) to prevent disk space exhaustion.

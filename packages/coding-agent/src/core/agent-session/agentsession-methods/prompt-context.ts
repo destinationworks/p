@@ -10,12 +10,17 @@ import { createRulesContext } from "../../project-rules.ts";
 import { createRepoMapContext } from "../../repo-map.ts";
 import type { SessionEntry } from "../../session-manager.ts";
 import { createSubagentDigestContext, createSubagentProfilesPrompt } from "../../subagents.ts";
+import { isLightTierActive } from "../../task-verification-tier-session.ts";
 import type { AgentSession } from "../agentsession.ts";
 import {
   RUNTIME_CONTEXT_PROMPT_CUSTOM_TYPE,
   SESSION_STATE_PROTOCOL_PROMPT,
   WORKING_STATE_PROMPT_CUSTOM_TYPE,
 } from "../constants.ts";
+import {
+  resolveProjectInstructionDelivery,
+  resolvePromptProjectInstructionDelivery,
+} from "../project-instruction-fallback-delivery.ts";
 import { restoreProjectRuleGateFromHistory } from "../project-instruction-integrity.ts";
 import { getUserMessageAnchorKey } from "../recall-utils.ts";
 import type {
@@ -28,7 +33,7 @@ import { formatTemporalContext } from "../temporal-context.ts";
 import { mergeProjectRuleGates } from "./agent-event-handling.ts";
 
 export function createProjectRuleTurnContext(self: AgentSession, query: string): ProjectRuleTurnContext {
-  if (self._projectInstructionMode !== "compiled") return {};
+  if (resolveProjectInstructionDelivery(self) !== "compiled") return {};
   const prepared = self._projectInstructions.state.current;
   if (!prepared) return {};
   if (!self._projectRuleGate) {
@@ -39,20 +44,6 @@ export function createProjectRuleTurnContext(self: AgentSession, query: string):
     );
   }
   const activeGeneration = ++self._projectRuleGateGeneration;
-  if (prepared.manifest.mode === "fallback") {
-    return {
-      prompt:
-        "<project_rule_routes>Compiled project instructions are unavailable. Do not mutate; restart in legacy mode.</project_rule_routes>",
-      gate: {
-        inputHash: prepared.manifest.inputHash,
-        batches: [],
-        activeGeneration,
-        candidateLinks: [],
-        failure:
-          "Compiled project instructions are unavailable. Reload with project instruction mode legacy before mutating work.",
-      },
-    };
-  }
   const routes = renderProjectInstructionTurnContext(prepared, query);
   if (!routes) {
     return {
@@ -95,10 +86,11 @@ export function do__createRuntimeContextPrompts(
   const memoryPrompt = self._createProjectMemoryPrompt(query);
   const projectRuleTurn = createProjectRuleTurnContext(self, query);
   self._projectRuleGate = mergeProjectRuleGates(self._projectRuleGate, projectRuleTurn.gate);
+  const delivery = resolveProjectInstructionDelivery(self);
   const rulesPrompt =
-    self._projectInstructionMode === "compiled"
+    delivery === "compiled"
       ? projectRuleTurn.prompt
-      : self._projectInstructionMode === "legacy"
+      : delivery === "legacy"
         ? createRulesContext(self._cwd, query)
         : undefined;
   const repoMapPrompt = createRepoMapContext(self._cwd, query)?.content;
@@ -112,12 +104,14 @@ export function do__createRuntimeContextPrompts(
     sessionId: self.sessionManager.getSessionId(),
     validEntryIds: branchEntryIds,
   });
-  const subagentProfilesPrompt = createSubagentProfilesPrompt();
+  // LIGHT verification omits the state protocol and subagent catalog from the system prompt.
+  const lightTier = isLightTierActive(self);
+  const subagentProfilesPrompt = lightTier ? undefined : createSubagentProfilesPrompt();
+  const stateProtocolPrompt = lightTier ? undefined : SESSION_STATE_PROTOCOL_PROMPT;
   const temporalContextPrompt = formatTemporalContext();
-  // NOTE: volatile per-turn context is NOT included in the system prompt.
-  // It is persisted as hidden custom messages next to the user message that
-  // selected it, so later turns replay the exact same prefix for KV cache reuse.
-  const prompts = [SESSION_STATE_PROTOCOL_PROMPT, subagentProfilesPrompt].filter(
+  // NOTE: volatile per-turn context is NOT included in the system prompt. It is persisted as hidden custom messages
+  // next to the user message that selected it, so later turns replay the exact same prefix for KV cache reuse.
+  const prompts = [stateProtocolPrompt, subagentProfilesPrompt].filter(
     (prompt): prompt is string => prompt !== undefined && prompt.length > 0,
   );
   const turnContextPrompts = [
@@ -129,7 +123,7 @@ export function do__createRuntimeContextPrompts(
   ].filter((prompt): prompt is string => prompt !== undefined && prompt.length > 0);
   return {
     baseSystemPrompt,
-    stateProtocolPrompt: SESSION_STATE_PROTOCOL_PROMPT,
+    stateProtocolPrompt,
     workingStatePrompt,
     memoryPrompt,
     rulesPrompt,
@@ -206,7 +200,7 @@ export function do__createRuntimeContextPromptMessage(
     content,
     display: false,
     details: {
-      projectInstructionMode: self._projectInstructionMode,
+      projectInstructionMode: resolvePromptProjectInstructionDelivery(self),
       ...(projectRuleGate
         ? {
             projectRuleGate: {

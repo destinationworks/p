@@ -40,6 +40,10 @@ function repositoryNeedsEmbedding(repository) {
 
 export async function waitForIndexingServiceReady(agentDir, timeoutMs) {
   const config = readJson(path.join(agentDir, "code-rag.json"));
+  if (config?.serviceEnabled === false) {
+    console.log("Code indexing service is disabled (serviceEnabled: false); skipping readiness check.");
+    return;
+  }
   const configuredDevice = typeof config?.embeddingDevice === "string" ? config.embeddingDevice : undefined;
   const denseEmbeddings = config?.searchMode !== "bm25-only";
   const expectedFingerprint = computeIndexingRuntimeConfigFingerprint(agentDir);
@@ -51,6 +55,21 @@ export async function waitForIndexingServiceReady(agentDir, timeoutMs) {
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   throw new Error("Timed out waiting for the installed indexing daemon and its configured embedding backend");
+}
+
+export function assertIndexingServiceRuntime(agentDir, expectedRoot) {
+  const config = readJson(path.join(agentDir, "code-rag.json"));
+  if (config?.serviceEnabled === false) return;
+  const runtimeRoot = fs.realpathSync(expectedRoot);
+  const expectedDaemon = path.join(runtimeRoot, "packages", "coding-agent", "dist", "indexing-service-daemon.js");
+  const status = readJson(path.join(agentDir, "indexing-service-status.json"));
+  if (
+    status?.running !== true ||
+    status.runtimeProvenance?.runtimeRoot !== runtimeRoot ||
+    status.runtimeProvenance?.daemonPath !== expectedDaemon
+  ) {
+    throw new Error(`Installed indexing daemon did not report the expected runtime: ${runtimeRoot}`);
+  }
 }
 
 export async function readEmbeddingHealth() {
@@ -85,4 +104,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const agentDir = process.argv[2];
   if (!agentDir) throw new Error("Usage: indexing-service-health.js <agent-directory>");
   await waitForIndexingServiceReady(agentDir);
+  if (process.argv[3]) assertIndexingServiceRuntime(agentDir, process.argv[3]);
 }

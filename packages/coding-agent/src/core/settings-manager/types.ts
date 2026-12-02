@@ -1,7 +1,14 @@
 import type { CompletionMode, CompletionProtocolLimits } from "@dst0/p-agent-core";
 import type { Transport } from "@dst0/p-ai";
 import type { RunBudgetPolicy } from "../run-budget-policy.ts";
-import type { TaskVerificationMode } from "../task-verification/mode.ts";
+import type { DeferExtensionToolsPolicy } from "../task-verification/task-tier.ts";
+import type { TaskVerificationSettings } from "../task-verification/verification-policy.ts";
+
+export interface ToolsSettings {
+  // default: "light" - defer extension/MCP tool auto-activation to tool_search while the verification
+  // tier is LIGHT; "always" defers regardless of tier; "never" always auto-activates (pre-deferral behavior).
+  deferExtensionTools?: DeferExtensionToolsPolicy;
+}
 
 export interface CompactionSettings {
   enabled?: boolean; // default: true
@@ -33,6 +40,8 @@ export interface RetrySettings {
   enabled?: boolean; // default: true
   maxRetries?: number; // default: 3
   baseDelayMs?: number; // default: 500 (exponential backoff: 0.5s, 1s, 2s)
+  /** default: 600000 (10 min total backoff budget when a local/LAN model host is unreachable) */
+  hostUnavailableMaxMs?: number;
   provider?: ProviderRetrySettings;
 }
 
@@ -78,6 +87,7 @@ export interface MarkdownSettings {
 
 export interface WarningSettings {
   anthropicExtraUsage?: boolean; // default: true
+  terminalNewLine?: boolean; // default: true
 }
 
 export type DefaultProjectTrust = "ask" | "always" | "never";
@@ -109,7 +119,7 @@ export interface Settings {
   steeringMode?: "all" | "one-at-a-time";
   followUpMode?: "all" | "one-at-a-time";
   completionMode?: CompletionMode | "explicit"; // default: "explicit"
-  taskVerificationMode?: TaskVerificationMode; // default: "evidence"
+  taskVerification?: TaskVerificationSettings; // default: { mode: "auto", engine: "evidence" }; global only
   completionLimits?: CompletionProtocolLimits;
   runBudget?: RunBudgetPolicy; // Explicit user choice; global settings only
   enableToolResultContextExtraction?: boolean; // default: false - extract summaries from large tool results via service model
@@ -152,6 +162,7 @@ export interface Settings {
   planPanelCompactWidth?: number; // Compact plan panel width in columns (default: 50)
   planPanelHeight?: number; // Plan panel custom height in rows (undefined = auto)
   enableIndexingTray?: boolean; // default: true - whether to show system tray / menu bar status indicator for indexing
+  tools?: ToolsSettings;
 }
 
 export type SettingsScope = "global" | "project";

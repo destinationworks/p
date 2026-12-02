@@ -63,13 +63,15 @@ test("existing config wins over legacy files", () => {
   assert.equal(fs.existsSync(path.join(agentDirectory, "indexing-device")), false);
 });
 
-test("supports enableTray boolean field", () => {
+test("supports enableTray and serviceEnabled boolean fields", () => {
   const agentDirectory = createAgentDirectory();
-  writeCodeRagConfig(agentDirectory, { enableTray: true });
+  writeCodeRagConfig(agentDirectory, { enableTray: true, serviceEnabled: true });
   assert.equal(readCodeRagConfig(agentDirectory).enableTray, true);
+  assert.equal(readCodeRagConfig(agentDirectory).serviceEnabled, true);
 
-  writeCodeRagConfig(agentDirectory, { enableTray: false });
+  writeCodeRagConfig(agentDirectory, { enableTray: false, serviceEnabled: false });
   assert.equal(readCodeRagConfig(agentDirectory).enableTray, false);
+  assert.equal(readCodeRagConfig(agentDirectory).serviceEnabled, false);
 });
 
 test("rejects non-object configuration", () => {

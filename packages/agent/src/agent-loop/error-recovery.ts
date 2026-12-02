@@ -7,21 +7,23 @@ import {
   isEmptyAssistantMessage,
   resetCompletionProgress,
 } from "./context-management.ts";
+import { acceptsImplicitCompletion, resolveTurnCompletionMode } from "./implicit-completion.ts";
 import {
   createCompletionProtocolState,
   emitAbortedTurn,
   emitProtocolFailure,
   isCompletionProtocolEnabled,
-  resolveCompletionLimits,
   resolveCompletionMode,
   withCompletionProtocolTools,
 } from "./message-preparation.ts";
 import { prepareAgentNextTurn } from "./next-turn-preparation.ts";
+import { protocolLimitDiagnostic, resolveCompletionLimits } from "./protocol-limits.ts";
 import { prepareProviderLengthContinuation } from "./provider-length-completion-compatibility.ts";
 import { isProviderLengthResponse, requiresSpecializedProviderLengthRepair } from "./provider-length-continuation.ts";
 import { streamAssistantResponse } from "./response-processing.ts";
 import { detectCompletionProtocolRepair } from "./tool-result-formatting.ts";
 import type { AgentEventSink, ExecutedToolCallBatch } from "./types.ts";
+import { recordWaitingTurn } from "./waiting-loop-warning.ts";
 
 const PROVIDER_CONTINUATION_CANCELLED_DIAGNOSTIC =
   "Agent stopped because the operation was cancelled before the next provider continuation request.";
@@ -63,7 +65,7 @@ export async function runLoop(
         pendingMessages = [];
       }
 
-      completionMode = resolveCompletionMode(config);
+      completionMode = await resolveTurnCompletionMode(config, completionMode, completionState, emit);
       currentContext = withCompletionProtocolTools(currentContext, completionMode);
       const completionLimits = resolveCompletionLimits(config, completionMode);
       if (isCompletionProtocolEnabled(completionMode) && completionState.turns >= completionLimits.maxTurns) {
@@ -96,6 +98,13 @@ export async function runLoop(
         (!providerLengthResponse || requiresSpecializedProviderLengthRepair(message, toolCalls))
           ? detectCompletionProtocolRepair(message, toolCalls, true)
           : undefined;
+      const implicitTurn = acceptsImplicitCompletion(
+        config,
+        completionMode,
+        message,
+        protocolRepairBeforeExecution,
+        completionState,
+      );
 
       const toolResults: ToolResultMessage[] = [];
       let executedToolBatch: ExecutedToolCallBatch | undefined;
@@ -138,32 +147,22 @@ export async function runLoop(
         hasMoreToolCalls = true;
       }
 
-      if (executedToolBatch?.madeProgress) {
-        completionState.consecutiveWaitingTurns = 0;
-      } else if (executedToolBatch?.waiting) {
-        completionState.consecutiveWaitingTurns++;
-      }
-      if (completionState.consecutiveWaitingTurns >= completionLimits.maxConsecutiveWaitingTurns) {
-        const warningMessage = `Warning: Executed ${completionState.consecutiveWaitingTurns} consecutive wait-only turns without new evidence. Use an event-driven process wait, inspect concrete state, or interrupt the pending operation before continuing.`;
-        await emit({
-          type: "completion_protocol",
-          completionMode,
-          event: "waiting_loop_warning",
-          reason: warningMessage,
-        });
-        const repairMessage = createProtocolRepairMessage(warningMessage);
-        await emit({ type: "message_start", message: repairMessage });
-        await emit({ type: "message_end", message: repairMessage });
-        currentContext.messages.push(repairMessage);
-        newMessages.push(repairMessage);
-        completionState.consecutiveWaitingTurns = 0;
-        hasMoreToolCalls = true;
-      }
+      const waitingWarning = await recordWaitingTurn(
+        completionState,
+        executedToolBatch,
+        completionLimits,
+        completionMode,
+        currentContext,
+        newMessages,
+        emit,
+      );
+      if (waitingWarning) hasMoreToolCalls = true;
 
       if (
         providerLengthDecision === "none" &&
         isCompletionProtocolEnabled(completionMode) &&
-        !completionState.allowImplicitCompletion
+        !completionState.allowImplicitCompletion &&
+        !implicitTurn
       ) {
         const finishWorkResult = toolResults.find((result) => isFinishWorkToolResult(result) && !result.isError);
         if (finishWorkResult) {
@@ -191,17 +190,13 @@ export async function runLoop(
           completionState.noProgressTurns++;
         }
 
-        const malformedExceeded = completionState.malformedToolRetries > completionLimits.maxMalformedToolRetries;
-        const emptyExceeded = completionState.emptyAssistantRetries > completionLimits.maxEmptyAssistantRetries;
-        const noProgressExceeded = completionState.noProgressTurns > completionLimits.maxNoProgressTurns;
-        if (malformedExceeded || emptyExceeded || noProgressExceeded) {
-          const diagnostic = malformedExceeded
-            ? protocolRepair?.reason === "repetitive_model_output"
-              ? `Agent stopped because the model entered a repetitive output loop ${completionState.malformedToolRetries} times.`
-              : `Agent stopped because the provider repeatedly reported tool use without returning a valid tool call after ${completionState.malformedToolRetries} attempts.`
-            : emptyExceeded
-              ? `Agent stopped because the provider returned ${completionState.emptyAssistantRetries} empty responses without a valid tool call.`
-              : `Agent stopped because the model did not call \`finish_work\` and made no progress for ${completionState.noProgressTurns} turns.`;
+        const limitDiagnostic = protocolLimitDiagnostic(
+          completionState,
+          completionLimits,
+          completionMode,
+          protocolRepair,
+        );
+        if (limitDiagnostic) {
           await emitProtocolFailure(
             currentContext,
             newMessages,
@@ -209,7 +204,7 @@ export async function runLoop(
             emit,
             completionMode,
             "no_progress_stop",
-            diagnostic,
+            limitDiagnostic,
             false,
           );
           return;
@@ -234,9 +229,7 @@ export async function runLoop(
               maxRetries:
                 protocolRepair.event === "malformed_tool_call_retry"
                   ? completionLimits.maxMalformedToolRetries
-                  : completionMode === "hybrid"
-                    ? completionLimits.maxMissingFinishRetries
-                    : completionLimits.maxTurns,
+                  : completionLimits.maxMissingFinishRetries,
               reason: protocolRepair.reason,
             });
             const repairMessage = createProtocolRepairMessage(protocolRepair.message, protocolRepair.reason);
@@ -267,7 +260,7 @@ export async function runLoop(
 
       const canStopImplicitly =
         providerLengthDecision === "none" &&
-        (!isCompletionProtocolEnabled(completionMode) || completionState.allowImplicitCompletion);
+        (!isCompletionProtocolEnabled(completionMode) || completionState.allowImplicitCompletion || implicitTurn);
       if (
         canStopImplicitly &&
         (await config.shouldStopAfterTurn?.({

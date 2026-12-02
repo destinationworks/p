@@ -1,5 +1,6 @@
 import { Loader, Spacer, Text } from "@dst0/p-tui";
 import type { AgentSessionEvent } from "../../../../core/agent-session.ts";
+import { describeTierCause } from "../../../../core/task-verification-tier-runtime.ts";
 import { CountdownTimer } from "../../components/countdown-timer.ts";
 import { keyText } from "../../components/keybinding-hints.ts";
 import { theme } from "../../theme/theme.ts";
@@ -50,6 +51,21 @@ export async function handleLifecycleEvent(self: InteractiveMode, event: AgentSe
     case "interaction_mode_changed":
       self.footer.invalidate();
       self.ui.requestRender();
+      break;
+    case "verification_tier_changed":
+      if (event.tier !== event.previousTier) {
+        self.showStatus(
+          `verification → ${event.tier.toUpperCase()} (${describeTierCause(event.reason, event.trigger)})`,
+        );
+      }
+      self.footer.invalidate();
+      self.ui.requestRender();
+      break;
+    case "project_instructions_fallback":
+      self.showWarning(event.message);
+      break;
+    case "project_instructions_restored":
+      self.showStatus(event.message);
       break;
     case "agent_end":
       self.footerDataProvider.clearProgress();
@@ -152,7 +168,13 @@ export async function handleLifecycleEvent(self: InteractiveMode, event: AgentSe
       self.statusContainer.clear();
       self.retryCountdown?.dispose();
       const retryPrefix =
-        event.reason === "model_loading" || self.getRecentModelSwitch() ? "Model switching; retrying" : "Retrying";
+        event.reason === "model_loading" || self.getRecentModelSwitch()
+          ? "Model switching; retrying"
+          : event.reason === "host_unavailable"
+            ? "Model host unreachable, retrying"
+            : event.reason === "local_server_down"
+              ? "Local model server not running, retrying"
+              : "Retrying";
       const retryMessage = (seconds: number) =>
         `${retryPrefix} (${event.attempt}/${event.maxAttempts}) in ${seconds}s... (${keyText("app.interrupt")} to cancel)`;
       self.retryLoader = new Loader(
