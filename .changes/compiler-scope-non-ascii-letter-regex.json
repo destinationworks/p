@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "None",
+  "reason": "Replace a per-character array scan with one precompiled regex for the non-ASCII letter check in project-instruction scope compilation; behavior is unchanged."
+}

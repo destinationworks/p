@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "None",
+  "reason": "Compute session statistics in one pass over the messages instead of four array scans; the reported counts, tokens and cost are unchanged."
+}

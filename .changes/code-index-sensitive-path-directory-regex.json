@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "None",
+  "reason": "Match sensitive directory names in code-index file discovery with one precompiled regex instead of splitting and lowercasing every path; the excluded paths are unchanged."
+}

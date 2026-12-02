@@ -621,27 +621,18 @@ describe("QdrantVectorStore", () => {
 
   describe("error handling and edge cases", () => {
     it("throws if request returns missing or non-object result", async () => {
-      // Create a store with a mock fetch
-      const store = new QdrantVectorStore({ url: "http://localhost:6333", timeoutMs: 10_000 });
-      const client = (store as any).client;
+      const fetchImpl = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ not_result: true })))
+        .mockResolvedValueOnce(new Response(JSON.stringify([1, 2, 3])));
+      const store = new QdrantVectorStore({
+        url: "http://localhost:6333",
+        timeoutMs: 10_000,
+        fetch: fetchImpl as unknown as typeof fetch,
+      });
 
-      // Mock fetchImpl to return invalid result structure
-      client.fetchImpl = vi.fn().mockResolvedValue({
-        ok: true,
-        text: () => Promise.resolve(JSON.stringify({ not_result: true })),
-      });
-      await expect(client.collectionExists("test")).rejects.toThrow("without a result");
-
-      client.fetchImpl = vi.fn().mockResolvedValue({
-        ok: true,
-        text: () => Promise.resolve(JSON.stringify({ result: [1, 2, 3] })), // Wait, Array.isArray(decoded) checks decoded, not result!
-      });
-      // the check is `!decoded || typeof decoded !== "object" || Array.isArray(decoded) || !("result" in decoded)`
-      client.fetchImpl = vi.fn().mockResolvedValue({
-        ok: true,
-        text: () => Promise.resolve(JSON.stringify([1, 2, 3])), // decoded is an array
-      });
-      await expect(client.collectionExists("test")).rejects.toThrow("without a result");
+      await expect(store.collectionExists("test")).rejects.toThrow("without a result");
+      await expect(store.collectionExists("test")).rejects.toThrow("without a result");
     });
 
     it("throws if createCollection dimensions mismatch", async () => {
