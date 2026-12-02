@@ -96,7 +96,7 @@ The footer shows indexing state for the active repository by default:
 | `scanning` | `🔎 scanning N/M` | Repository files are being discovered; no embedding percentage is shown |
 | `preparing` | `🔎 preparing N/M` | Files are being read, chunked, and added to the sparse vocabulary; no embedding percentage is shown |
 | `indexing` | `🔎 42.0% (N/M chunks)` | Chunks are being copied or embedded; the percentage is calculated from real chunk progress |
-| `finalizing` | `🔎 finalizing` | The completed generation is being committed atomically |
+| `finalizing` | `🔎 finalizing` | The refreshed manifest is being committed atomically |
 | `ready` | `🔎: ✅` | The repository has a ready index |
 | `stale` | `🔎 ON` or a queued/active phase | The last generation is readable but source files require refresh |
 | `partial`, `unavailable`, or `error` | `🔎 ON!` | The latest refresh or local backend failed; `/index` shows the error |
@@ -162,7 +162,7 @@ Collection deletion is deliberately conservative. Before every startup or daily 
 
 Full rebuilds stream prepared chunks through a private mode-`0600` disk spool while building the frozen BM25 vocabulary. This keeps source-text memory bounded by the preparation window and embedding batch rather than the total repository size. The service checks free disk space before creating the spool, preserves a disk reserve, and removes the spool after success, cancellation, or failure.
 
-If a changed file changes again between scanning and embedding, the refresh reads its latest stable contents; later changes remain queued for the next pass. Per-file reads are hard-capped at `maxFileBytes`, including when a file grows after discovery. Repository locks prevent concurrent refreshes from corrupting an index, and a live lock is never stolen solely because it is old. Each repository operation has a 30-minute deadline; expiration cancels the active backend request before the daemon schedules a retry. Every daemon refresh builds an isolated vector generation and atomically switches the manifest only after finalization, so cancellation cannot expose a partially updated index. Changes that arrive during an active refresh remain queued behind older work. Explicit `/index up` preemption preserves the interrupted repository as queued work rather than treating cancellation as an indexing failure.
+If a changed file changes again between scanning and embedding, the refresh reads its latest stable contents; later changes remain queued for the next pass. Per-file reads are hard-capped at `maxFileBytes`, including when a file grows after discovery. Repository locks prevent concurrent refreshes from corrupting an index, and a live lock is never stolen solely because it is old. Each repository operation has a 30-minute deadline; expiration cancels the active backend request before the daemon schedules a retry. Small change sets update the current Qdrant collection in place: the refresh records the touched paths in `pending-file-cleanup.json`, stores the new file versions next to the old ones, atomically commits the manifest, and only then deletes the old versions. Search returns only chunks whose file hash matches the committed manifest, so cancellation cannot expose a partially updated index, and the next refresh reclaims any versions a cancelled or failed refresh left behind. Cleanup never fails a refresh, keeps failed or cancelled paths recorded, and a committed generation copy or rebuild discards the record. A refresh builds a new isolated generation only when more than `fullSparseRebuildChangeRatio` of the files changed or accumulated sparse-vocabulary drift exceeds `sparseRebuildDriftRatio`; that copy rewrites every point of the repository, while an in-place refresh writes only the changed chunks. Changes that arrive during an active refresh remain queued behind older work. Explicit `/index up` preemption preserves the interrupted repository as queued work rather than treating cancellation as an indexing failure.
 
 The daemon owns local backend processes and repository refreshes; repository and tool service instances do not independently spawn competing Qdrant or embedding servers. Creating the real `semantic_search` tool for an already enabled repository only refreshes that repository's request timestamp in `indexed-repos.json`; the daemon observes the registry change and performs the prioritized work. A `semantic_search` service reloads the atomically written manifest before every search, so a long-running p process observes a newer generation written by the daemon. A `require_fresh` search returns a stale or not-ready error until the daemon commits a fresh generation; it does not index in the PAgent process. A manifest whose Qdrant collection has disappeared is incompatible and forces a full daemon rebuild; it cannot pass through the no-change incremental path as ready.
 
@@ -180,9 +180,9 @@ The `semantic_search` tool checks the repository opt-in registry before accessin
 
 ## Menu bar and system tray
 
-The daemon starts a small status indicator: a menu-bar item on macOS (`p-indexing-tray`, built from `packages/coding-agent/src/tray/macos`) and a GTK/AppIndicator item on Linux desktops with a display (`indexing_tray.py`). Set `enableTray` to `false` in `code-rag.json` to disable it.
+The daemon starts a small status indicator: a menu-bar item on macOS (`p-indexing-tray`, built from `packages/coding-agent/src/tray/macos`) and a GTK/AppIndicator item on Linux desktops with a display (`indexing_tray.py`). Set `enableTray` to `false` in `code-rag.json` to disable it. The daemon starts the tray as soon as it holds its lock, before Qdrant and the registry sync, which can take minutes after a restart. After a clean stop the tray reads "Starting..." until the new daemon writes its first status to `indexing-service-status.json`. A second daemon that fails to take the lock leaves the running daemon's tray alone.
 
-On macOS the tray is not a child of the daemon. launchd gives the daemon's job (no `ProcessType`) light resource limits that clamp it to utility QoS, and a child process inherits that clamp: under CPU load the menu took 10-30 s to open. The daemon therefore runs the tray as its own per-session launchd job, `com.dst.p.code-index-tray.<hash of the agent directory>`, with `ProcessType` `Interactive`, `RunAtLoad` and no `KeepAlive`. Its plist lives in `~/.p/agent/indexing-service/`, not in `~/Library/LaunchAgents`, so it never loads at login on its own. The daemon runs `launchctl kickstart` (which leaves a running tray alone) at start, at each five-minute reconcile, and when `code-rag.json` or `settings.json` changes, at most once a minute between stops; it bootstraps the plist when launchd does not know the job and reloads it when the definition changes. Daemon shutdown and disabling the tray send it `SIGTERM` with `launchctl kill`. The launchd-managed tray terminates a leftover `p-indexing-tray` that holds the single-instance lock, such as a tray an older daemon started as its child. A daemon constructed by library code or tests has no tray; only the service entry point starts one. Each agent directory used with the service gets its own tray job, which stays loaded (idle once the tray exits) until logout.
+On macOS the tray is not a child of the daemon. launchd gives the daemon's job (no `ProcessType`) light resource limits that clamp it to utility QoS, and a child process inherits that clamp: under CPU load the menu took 10-30 s to open. The daemon therefore runs the tray as its own per-session launchd job, `com.dst.p.code-index-tray.<hash of the agent directory>`, with `ProcessType` `Interactive`, `RunAtLoad` and no `KeepAlive`. Its plist lives in `~/.p/agent/indexing-service/`, not in `~/Library/LaunchAgents`, so it never loads at login on its own. The daemon runs `launchctl kickstart` (which leaves a running tray alone) at start, at each five-minute reconcile, and when `code-rag.json` or `settings.json` changes, at most once a minute between stops; it bootstraps the plist when launchd does not know the job and reloads it when the definition changes. The definition carries the SHA-256 of the tray binary in `P_INDEXING_TRAY_BINARY_SHA256`, because a reinstall writes the new build to the same path and a running tray keeps executing the file it started from. A changed binary therefore reloads the job, which restarts the tray exactly once: at the daemon restart that follows a reinstall, or at the next five-minute reconcile when the binary was replaced under a running daemon. A rebuild with identical bytes leaves the tray running, and while the binary cannot be read the daemon reports no tray and leaves launchd alone until the next attempt. `launchctl print gui/<uid>/com.dst.p.code-index-tray.<hash>` shows the digest the running tray was started with; compare it with `shasum -a 256 ~/.p/agent/indexing-service/bin/p-indexing-tray`. Daemon shutdown and disabling the tray send it `SIGTERM` with `launchctl kill`. The launchd-managed tray terminates a leftover `p-indexing-tray` that holds the single-instance lock, such as a tray an older daemon started as its child. A daemon constructed by library code or tests has no tray; only the service entry point starts one. Each agent directory used with the service gets its own tray job, which stays loaded (idle once the tray exits) until logout.
 
 The menu shows the service state, compute device, repositories, and these actions:
 
@@ -225,7 +225,7 @@ With the default agent directory, indexing state is stored under `~/.p/agent`:
 | `indexing-service/vitisai-cache/` | Compiled AMD Vitis AI model cache |
 | `indexing-service/openvino-cache/` | Compiled Intel OpenVINO model cache |
 | `indexing-service/logs/` | Service stdout and stderr logs |
-| `indexing-service/com.dst.p.code-index-tray.<hash>.plist` | macOS only: launchd definition of the menu-bar tray job |
+| `indexing-service/com.dst.p.code-index-tray.<hash>.plist` | macOS only: launchd definition of the menu-bar tray job, including the SHA-256 of the tray binary it runs |
 | `indexing-tray.pid` | Single-instance lock and PID of the running tray |
 
 Set `P_CODING_AGENT_DIR` to move the entire agent directory. The service installer records the selected absolute paths when it is installed, so rerun `./reinstall.sh` after changing that location. Moving or deleting the source checkout does not move the installed runtime.
@@ -299,6 +299,57 @@ Embedding resource controls are safe caps rather than fixed utilization targets:
 | `embeddingModelParameterCount` | Conservative parameter-count estimate for custom models whose name does not include a size such as `0.6B` |
 
 Edit these fields in `~/.p/agent/code-rag.json` and rerun `./reinstall.sh`. The generated launchd or systemd service receives only the agent-directory and vendor runtime paths; indexing behavior always comes from the config file. An explicit `qdrantDataDirectory` is preserved by reinstall, so a verified local APFS destination is not silently replaced by the default path.
+
+### Remote embeddings through llm-orchestrator
+
+Dense embeddings can run on a GPU worker behind
+[llm-orchestrator](https://github.com/destinationworks/llm-orchestrator) instead
+of the local Python embedding server. The local server remains the fallback.
+These settings are accepted only from the user's `~/.p/agent/code-rag.json`. A
+repository's `.p/code-rag.json` cannot set them, so cloned code cannot send its
+own source to a remote endpoint.
+
+```json
+{
+  "remoteBackendsAllowed": true,
+  "remoteEmbeddingUrl": "https://192.168.8.167:11450",
+  "remoteEmbeddingModel": "mini-pc-2/qwen3-embedding-0.6b"
+}
+```
+
+| Field | Behavior |
+|---|---|
+| `remoteEmbeddingUrl` | Orchestrator origin. HTTPS, or plain HTTP on loopback only; no path, query or credentials. Unset keeps embeddings local. |
+| `remoteEmbeddingModel` | Canonical orchestrator model that serves `embeddingModel` |
+| `remoteEmbeddingProvider` | Provider entry in `models.json` whose `apiKey` authenticates the requests, default `mini-pc-11450`. The key is re-read for every request, so credential rotation needs no restart. |
+| `remoteEmbeddingModelsConfig` | Path of that `models.json`, default next to `code-rag.json` |
+| `remoteEmbeddingCaFile` | PEM trust anchors for the orchestrator. The default is `ca.pem` next to `code-rag.json` if it exists, otherwise Node's trust store. launchd jobs do not inherit `NODE_EXTRA_CA_CERTS` from the login shell, so the file is read explicitly. |
+| `remoteEmbeddingTimeoutMs` | Per-request deadline, default 120000 |
+| `remoteEmbeddingCooldownMs` | How long to stay local after an outage, rejection or invalid response, default 300000 |
+| `remoteEmbeddingBusyRetryMs` | Upper bound on the wait after a busy answer, default 60000. A shorter `Retry-After` is honoured. |
+
+Requests carry `x-llm-orchestrator-switch-policy: if-idle`. The orchestrator
+switches its GPU to the embedding model only when the worker is idle and its
+current model has been unused long enough. Otherwise it answers `503` with
+`Retry-After`, and p embeds that batch locally.
+
+The response must name the configured model and contain one finite,
+non-zero vector of `embeddingDimensions` per input; vectors are L2-normalised
+client-side. Any other answer is treated as an outage. Caller cancellation is
+never treated as an outage.
+
+While the remote backend is healthy, the indexing daemon does not start the
+local embedding server at all. The fallback starts it on first use. The daemon
+reads these settings when it starts, so restart the indexing service after
+changing them, for example with `./reinstall.sh`.
+
+Vector compatibility: the compatibility group is model, dimensions, pooling and
+normalisation; the device is not part of it. Existing collections stay valid
+when both backends serve the same model with the same truncation. For Qwen3-Embedding-0.6B
+served by llama.cpp (F16) with the orchestrator's Hugging Face style
+512-token truncation, 512 real chunks had cosine similarity of at least 0.9993
+to the vectors stored by the Apple MPS backend (median 0.9998), so no reindex
+is needed. A different model, dimension or pooling needs a new index.
 
 Remote Qdrant or embedding URLs are rejected unless `remoteBackendsAllowed` is explicitly enabled. Managed local Qdrant accepts plain HTTP on `127.0.0.1` (or canonicalized `localhost`), defaults a missing port to `6333`, and owns only that local process and storage. HTTPS loopback, IPv6 loopback, and remote endpoints are connected as externally managed services and are never spawned, stopped, or orphan-cleaned by p. Qdrant URLs with credentials, wildcard hosts, paths, queries, fragments, or non-HTTP(S) schemes are rejected.
 
