@@ -43,7 +43,7 @@ export async function do_initialize(
     }
   }
 
-  if (options.checkFreshness ?? !self.refreshPromise) self.updateFastFreshness();
+  if (options.checkFreshness ?? !self.refreshPromise) await self.updateFastFreshness();
   return self.snapshotStatus();
 }
 

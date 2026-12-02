@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { detectLanguage, discoverFilesWithOptions } from "../../../discover.ts";
+import { detectLanguage, discoverFilesWithOptionsAsync } from "../../../discover.ts";
 import { type FilePreparationPlan, processFilePreparationTasks } from "../../file-preparation.ts";
 import {
   executeFilePreparationTask,
@@ -199,7 +199,7 @@ export async function do_scanWorkspace(
   signal: AbortSignal,
   onProgress: RefreshIndexOptions["onProgress"],
 ): Promise<ScannedFile[]> {
-  const files = discoverFilesWithOptions(self.workspaceRoot, { maxFileSize: self.settings.maxFileBytes });
+  const files = await discoverFilesWithOptionsAsync(self.workspaceRoot, { maxFileSize: self.settings.maxFileBytes });
   const tasks = files.map((absPath) => {
     const relativePath = normalizeRepositoryPath(path.relative(self.workspaceRoot, absPath));
     return self.preparationTask(

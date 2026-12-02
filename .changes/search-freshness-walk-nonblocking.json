@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Semantic search and index refreshes no longer freeze p for seconds while checking repository freshness: file discovery skips directories ignored by the root .gitignore and scans files asynchronously."
+}

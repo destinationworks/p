@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { BM25Vocabulary } from "../../../bm25.ts";
-import { discoverFilesWithOptions } from "../../../discover.ts";
 import { computeEmbeddingCompatibilityGroup } from "../../config.ts";
 import { CHUNKER_NAME, CHUNKER_VERSION, INDEX_MANIFEST_SCHEMA_VERSION, loadManifest } from "../../manifest.ts";
 import type {
@@ -13,37 +12,9 @@ import type {
 } from "../../types.ts";
 import { CodeRagError } from "../coderagerror.ts";
 import { KNOWN_LANGUAGES, KNOWN_SYMBOL_TYPES } from "../constants.ts";
-import { normalizePathFilter, normalizeRepositoryPath, safeErrorMessage } from "../helpers.ts";
+import { normalizePathFilter, safeErrorMessage } from "../helpers.ts";
 import type { NormalizedSearchInput } from "../types.ts";
 import type { WorkspaceCodeRagService } from "../workspacecoderagservice.ts";
-
-export function do_updateFastFreshness(self: WorkspaceCodeRagService): void {
-  if (!self.manifest || self.state === "unavailable" || self.state === "disabled") return;
-  try {
-    fs.statSync(self.workspaceRoot);
-    const files = discoverFilesWithOptions(self.workspaceRoot, { maxFileSize: self.settings.maxFileBytes });
-    if (files.length !== Object.keys(self.manifest.files).length) {
-      self.state = "stale";
-      self.staleReason = "The indexed file set changed";
-      return;
-    }
-    for (const absPath of files) {
-      const relativePath = normalizeRepositoryPath(path.relative(self.workspaceRoot, absPath));
-      const entry = self.manifest.files[relativePath];
-      const stat = fs.statSync(absPath);
-      if (!entry || entry.size !== stat.size || entry.mtimeMs !== stat.mtimeMs) {
-        self.state = "stale";
-        self.staleReason = `File changed: ${relativePath}`;
-        return;
-      }
-    }
-    self.state = self.manifest.state;
-    self.staleReason = undefined;
-  } catch (error) {
-    self.state = "unavailable";
-    self.lastError = self.errorInfo("RAG_BACKEND_UNAVAILABLE", safeErrorMessage(error));
-  }
-}
 
 export async function do_reloadPersistedState(self: WorkspaceCodeRagService): Promise<void> {
   fs.mkdirSync(self.repositoryDirectory, { recursive: true, mode: 0o700 });

@@ -191,9 +191,7 @@ describe("WorkspaceCodeRagService public failure contract", () => {
     const vectorStore = new TestVectorStore();
     const service = createService(workspaceRoot, dataDirectory, vectorStore);
     await service.refresh();
-    vi.spyOn(fs, "statSync").mockImplementation(() => {
-      throw new Error("Filesystem unavailable");
-    });
+    vi.spyOn(fs.promises, "stat").mockRejectedValue(new Error("Filesystem unavailable"));
 
     const status = await service.initialize();
 

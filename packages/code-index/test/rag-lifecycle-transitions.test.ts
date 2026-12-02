@@ -140,7 +140,7 @@ describe("RAG lifecycle states and repository lock management", () => {
     expect((service as unknown as { state: string }).state).toBe("ready");
 
     writeFileSync(join(dir, "f2.ts"), "const y = 2;");
-    (service as unknown as { updateFastFreshness(): void }).updateFastFreshness();
+    await (service as unknown as { updateFastFreshness(): Promise<void> }).updateFastFreshness();
     expect((service as unknown as { state: string }).state).toBe("stale");
     expect((service as unknown as { staleReason?: string }).staleReason).toContain("indexed file set changed");
   });
