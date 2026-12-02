@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "None",
+  "reason": "Count undecodable characters in code-index file discovery with an indexOf scan that stops at the limit instead of copying each 4 KB preview into an array; behavior is unchanged."
+}
