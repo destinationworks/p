@@ -3,15 +3,18 @@ import fs from "node:fs";
 import path from "node:path";
 
 import ignore from "ignore";
-import { globSync } from "tinyglobby";
+import { type GlobOptions, glob, globSync } from "tinyglobby";
 
+import { FILE_IO_CONCURRENCY, mapWithConcurrency } from "./bounded-concurrency.ts";
 import { EXCLUDE_DIRS, EXCLUDE_EXTS, LANG_MAP } from "./config.ts";
+import { gitignoreDirectoryPrunePatterns } from "./discover-gitignore-pruning.ts";
 
 export interface DiscoverFilesOptions {
   maxFileSize: number;
   denyGlobs?: string[];
 }
 
+const PREVIEW_BYTES = 4096;
 const SENSITIVE_DIRECTORY_NAMES = new Set([".ssh", "secrets", "credentials"]);
 const SENSITIVE_FILE_NAMES = new Set([
   "id_rsa",
@@ -33,15 +36,7 @@ const SENSITIVE_DIR_REGEX = new RegExp(
  * Load and parse a .gitignore file.
  */
 export function loadGitignore(repoPath: string): ignore.Ignore {
-  const ig = ignore();
-  const gitignorePath = path.join(repoPath, ".gitignore");
-
-  if (fs.existsSync(gitignorePath)) {
-    const content = fs.readFileSync(gitignorePath, "utf-8");
-    ig.add(content);
-  }
-
-  return ig;
+  return ignore().add(readGitignore(repoPath));
 }
 
 /**
@@ -113,84 +108,127 @@ export function discoverFiles(repoPath: string, maxFileSize: number): string[] {
  * Discover source files with explicit safety options.
  */
 export function discoverFilesWithOptions(repoPath: string, options: DiscoverFilesOptions): string[] {
-  const rootPath = path.resolve(repoPath);
-  const canonicalRoot = fs.realpathSync(repoPath);
-  const gitignore = loadGitignore(repoPath);
+  const gitignoreContent = readGitignore(repoPath);
+  const filter: CandidateFilter = {
+    canonicalRoot: fs.realpathSync(repoPath),
+    gitignore: ignore().add(gitignoreContent),
+    maxFileSize: options.maxFileSize,
+  };
+  const files = globSync(["**/*"], discoveryGlobOptions(repoPath, options, gitignoreContent));
+  return files.filter((filePath) => admitsFileSync(filter, filePath)).sort();
+}
 
-  // Build glob patterns: include all files, exclude directories and extensions
-  const ignorePatterns: string[] = [];
-  ignorePatterns.push(".gitignore");
+/**
+ * Discover source files like {@link discoverFilesWithOptions}, with asynchronous file-system calls so a large
+ * repository does not block the event loop while it is scanned.
+ */
+export async function discoverFilesWithOptionsAsync(
+  repoPath: string,
+  options: DiscoverFilesOptions,
+): Promise<string[]> {
+  const gitignoreContent = readGitignore(repoPath);
+  const filter: CandidateFilter = {
+    canonicalRoot: await fs.promises.realpath(repoPath),
+    gitignore: ignore().add(gitignoreContent),
+    maxFileSize: options.maxFileSize,
+  };
+  const files = await glob(["**/*"], discoveryGlobOptions(repoPath, options, gitignoreContent));
+  const admitted = await mapWithConcurrency(files, FILE_IO_CONCURRENCY, (filePath) =>
+    admitsFileAsync(filter, filePath),
+  );
+  return files.filter((_, index) => admitted[index]).sort();
+}
 
-  // Add excluded directories
+interface CandidateFilter {
+  canonicalRoot: string;
+  gitignore: ignore.Ignore;
+  maxFileSize: number;
+}
+
+function readGitignore(repoPath: string): string {
+  const gitignorePath = path.join(repoPath, ".gitignore");
+  return fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, "utf-8") : "";
+}
+
+function discoveryGlobOptions(repoPath: string, options: DiscoverFilesOptions, gitignoreContent: string): GlobOptions {
+  const ignorePatterns = [".gitignore"];
   for (const dir of EXCLUDE_DIRS) {
-    if (dir.startsWith("*")) {
-      ignorePatterns.push(`**/*${dir.slice(1)}/**`);
-    } else {
-      ignorePatterns.push(`**/${dir}/**`);
-    }
+    ignorePatterns.push(dir.startsWith("*") ? `**/*${dir.slice(1)}/**` : `**/${dir}/**`);
   }
-
-  // Add excluded extensions
-  for (const ext of EXCLUDE_EXTS) {
-    ignorePatterns.push(`**/*${ext}`);
-  }
-  ignorePatterns.push(...(options.denyGlobs ?? []));
-
-  const files = globSync(["**/*"], {
-    cwd: rootPath,
+  for (const ext of EXCLUDE_EXTS) ignorePatterns.push(`**/*${ext}`);
+  ignorePatterns.push(...(options.denyGlobs ?? []), ...gitignoreDirectoryPrunePatterns(gitignoreContent));
+  return {
+    cwd: path.resolve(repoPath),
     onlyFiles: true,
     ignore: ignorePatterns,
     absolute: true,
     dot: true,
     followSymbolicLinks: false,
     expandDirectories: false,
-  });
+  };
+}
 
-  // Filter by size and readability
-  return files
-    .filter((fpath) => {
-      try {
-        const canonicalPath = fs.realpathSync(fpath);
-        const containmentPath = path.relative(canonicalRoot, canonicalPath);
-        if (
-          containmentPath === ".." ||
-          containmentPath.startsWith(`..${path.sep}`) ||
-          path.isAbsolute(containmentPath)
-        ) {
-          return false;
-        }
-        const fileStat = fs.statSync(canonicalPath);
-        if (!fileStat.isFile()) return false;
-        const relativePath = path.relative(canonicalRoot, canonicalPath).split(path.sep).join("/");
-        if (gitignore.ignores(relativePath)) return false;
-        if (isSensitivePath(relativePath)) return false;
-        if (fileStat.size > options.maxFileSize) return false;
+function admitsFileSync(filter: CandidateFilter, filePath: string): boolean {
+  try {
+    const canonicalPath = fs.realpathSync(filePath);
+    const fileStat = fs.statSync(canonicalPath);
+    if (!admitsStat(filter, canonicalPath, fileStat)) return false;
+    const fd = fs.openSync(canonicalPath, "r");
+    try {
+      const preview = Buffer.alloc(Math.min(PREVIEW_BYTES, fileStat.size));
+      const bytesRead = fs.readSync(fd, preview, 0, preview.length, 0);
+      return admitsPreview(preview.subarray(0, bytesRead));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
 
-        const fd = fs.openSync(canonicalPath, "r");
-        const buf = Buffer.alloc(Math.min(4096, fileStat.size));
-        const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
-        fs.closeSync(fd);
-        const preview = buf.subarray(0, bytesRead);
-        if (preview.includes(0)) return false;
+async function admitsFileAsync(filter: CandidateFilter, filePath: string): Promise<boolean> {
+  try {
+    const canonicalPath = await fs.promises.realpath(filePath);
+    const fileStat = await fs.promises.stat(canonicalPath);
+    if (!admitsStat(filter, canonicalPath, fileStat)) return false;
+    const handle = await fs.promises.open(canonicalPath, "r");
+    try {
+      const preview = Buffer.alloc(Math.min(PREVIEW_BYTES, fileStat.size));
+      const { bytesRead } = await handle.read(preview, 0, preview.length, 0);
+      return admitsPreview(preview.subarray(0, bytesRead));
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return false;
+  }
+}
 
-        const text = preview.toString("utf-8");
-        if (text.trim().length === 0) return false;
+function admitsStat(filter: CandidateFilter, canonicalPath: string, fileStat: fs.Stats): boolean {
+  const relativePath = path.relative(filter.canonicalRoot, canonicalPath);
+  if (relativePath === ".." || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath)) return false;
+  if (!fileStat.isFile()) return false;
+  const repositoryPath = relativePath.split(path.sep).join("/");
+  if (filter.gitignore.ignores(repositoryPath)) return false;
+  if (isSensitivePath(repositoryPath)) return false;
+  return fileStat.size <= filter.maxFileSize;
+}
 
-        const maxReplacementChars = Math.max(1, text.length * 0.01);
-        let replacementChars = 0;
-        let index = text.indexOf("\uFFFD");
-        while (index !== -1) {
-          replacementChars++;
-          if (replacementChars > maxReplacementChars) return false;
-          index = text.indexOf("\uFFFD", index + 1);
-        }
+/** Rejects binary files, empty text and text that is mostly invalid UTF-8. */
+function admitsPreview(preview: Buffer): boolean {
+  if (preview.includes(0)) return false;
+  const text = preview.toString("utf-8");
+  if (text.trim().length === 0) return false;
 
-        return true;
-      } catch {
-        return false;
-      }
-    })
-    .sort();
+  const maxReplacementChars = Math.max(1, text.length * 0.01);
+  let replacementChars = 0;
+  let index = text.indexOf("\uFFFD");
+  while (index !== -1) {
+    replacementChars++;
+    if (replacementChars > maxReplacementChars) return false;
+    index = text.indexOf("\uFFFD", index + 1);
+  }
+  return true;
 }
 
 function isSensitivePath(relativePath: string): boolean {
