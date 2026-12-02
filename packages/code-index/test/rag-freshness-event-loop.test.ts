@@ -101,6 +101,29 @@ describe("search freshness check", () => {
     await service.dispose();
   });
 
+  it("reports any other stat failure after discovery as an unavailable file system", async () => {
+    const root = temporaryRepository();
+    writeRepositoryFile(root, "src/a.ts", "export const a = 1;");
+    const service = await indexedService(root);
+    const target = path.join(root, "src/a.ts");
+    const realStat = fs.promises.stat.bind(fs.promises);
+    let targetStats = 0;
+    vi.spyOn(fs.promises, "stat").mockImplementation(async (filePath, options) => {
+      if (String(filePath) === target && ++targetStats === 2) {
+        throw Object.assign(new Error(`EACCES: permission denied, stat '${target}'`), { code: "EACCES" });
+      }
+      return realStat(filePath, options);
+    });
+
+    await service.initialize({ checkFreshness: true });
+
+    expect(service.snapshotStatus()).toMatchObject({
+      state: "unavailable",
+      lastError: { code: "RAG_BACKEND_UNAVAILABLE", message: expect.stringContaining("EACCES") },
+    });
+    await service.dispose();
+  });
+
   it("gives concurrent searches the same stale result", async () => {
     const service = await serviceWithAddedFile();
 
