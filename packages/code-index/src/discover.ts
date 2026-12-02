@@ -23,7 +23,7 @@ const SENSITIVE_FILE_NAMES = new Set([
   ".netrc",
 ]);
 
-// Optimization: Pre-compile regex to avoid splitting paths and iterating arrays in tight loops
+// Matches a sensitive directory name as a whole, case-insensitive path segment (the last segment included).
 const SENSITIVE_DIR_REGEX = new RegExp(
   `(?:^|\\/)(?:${[...SENSITIVE_DIRECTORY_NAMES].map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?:\\/|$)`,
   "i",
@@ -184,7 +184,6 @@ export function discoverFilesWithOptions(repoPath: string, options: DiscoverFile
 }
 
 function isSensitivePath(relativePath: string): boolean {
-  // Optimization: use RegExp to check directories without splitting the entire path string and iterating
   if (SENSITIVE_DIR_REGEX.test(relativePath)) return true;
 
   const lastSlashIdx = relativePath.lastIndexOf("/");
