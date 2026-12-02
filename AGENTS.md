@@ -145,6 +145,11 @@ See `CONTRIBUTING.md` for the contributor gate (auto-close workflows, `lgtm`/`lg
 
 When creating PRs or issues, add every applicable package label: `pkg:agent`, `pkg:ai`, `pkg:coding-agent`, and `pkg:tui`.
 
+When merging PRs:
+
+- A PR that is `BLOCKED` with green checks usually has an unresolved review thread (the `main` ruleset requires thread resolution, bot threads included). Query `reviewThreads`, address the finding, reply and resolve before concluding CI is the blocker.
+- Accept bot performance PRs (`bolt-*`, `jules-*`) only when the call site is a measured hot path or the rewrite is also simpler; benchmark the real input size, keep release fragment names unique, and do not carry over `.jules/bolt.md` journal entries.
+
 When reviewing PRs:
 
 - Do not run `gh pr checkout`, `git switch`, or otherwise move the worktree to the PR branch unless the user explicitly asks.
