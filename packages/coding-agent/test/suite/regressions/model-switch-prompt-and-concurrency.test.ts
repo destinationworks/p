@@ -3,7 +3,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@dst0/p-ai";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanupProjectInstructionModeWorkspaces } from "../../project-instruction-delivery-fixture.ts";
-import type { Harness } from "../harness.ts";
+import { createHarness, type Harness } from "../harness.ts";
 import {
   type CompiledModelSwitchHarnessOptions,
   createCompiledModelSwitchHarness,
@@ -216,5 +216,40 @@ describe("model switch prompt preservation and compiler serialization", () => {
       expect(prompt).not.toContain(faux2Hash);
       expectRuntimeSections(prompt);
     }
+  });
+
+  it("drops a duplicate switch queued behind the same switch and cycles nothing without a second usable model", async () => {
+    const compileStarted = deferred();
+    const releaseCompile = deferred();
+    const { harness, compiledModels, modelRefreshSupersessions } = await setup({
+      onCompileStart: async (modelId) => {
+        if (modelId !== "faux-2") return;
+        compileStarted.resolve();
+        await releaseCompile.promise;
+      },
+    });
+    const faux2 = harness.getModel("faux-2")!;
+    const first = harness.session.setModel(faux2);
+    await compileStarted.promise;
+    const duplicate = harness.session.setModel(faux2);
+    releaseCompile.resolve();
+    await Promise.all([first, duplicate]);
+    expect(compiledModels).toEqual(["faux-1", "faux-2"]);
+    expect(modelRefreshSupersessions()).toHaveLength(1);
+    const modelChanges = harness.sessionManager.getBranch().filter((entry) => entry.type === "model_change");
+    expect(modelChanges).toHaveLength(1);
+
+    // Scoped cycling with a single scoped model has nowhere to go.
+    harness.session.setScopedModels([{ model: faux2 }]);
+    await expect(harness.session.cycleModel("forward")).resolves.toBeUndefined();
+    expect(harness.session.model?.id).toBe("faux-2");
+
+    // Neither does cycling the available models when only one is configured.
+    const solo = await createHarness();
+    harnesses.push(solo);
+    const soloModel = solo.session.model;
+    await expect(solo.session.cycleModel("backward")).resolves.toBeUndefined();
+    expect(solo.session.model).toBe(soloModel);
+    expect(compiledModels).toEqual(["faux-1", "faux-2"]);
   });
 });
