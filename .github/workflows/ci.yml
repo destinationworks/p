@@ -67,16 +67,20 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install ripgrep on GitHub-hosted runner
+      - name: Install ripgrep and fd on GitHub-hosted runner
         if: runner.environment == 'github-hosted'
         shell: bash
         run: |
           # GitHub-hosted runners grant passwordless sudo; the self-hosted pool never does, so package
-          # installation is limited to hosted runners.
-          if ! command -v rg >/dev/null 2>&1; then
+          # installation is limited to hosted runners. Debian and Ubuntu ship fd as `fdfind`, which the
+          # find tool accepts as a system binary; without it the find tests fall back to an
+          # unauthenticated GitHub download and fail ("fd is not available and could not be downloaded").
+          if ! command -v rg >/dev/null 2>&1 || { ! command -v fd >/dev/null 2>&1 && ! command -v fdfind >/dev/null 2>&1; }; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ripgrep
+            sudo apt-get install -y --no-install-recommends ripgrep fd-find
           fi
+          rg --version | head -n 1
+          (fd --version || fdfind --version) | head -n 1
 
       - name: Verify runner prerequisites
         shell: bash

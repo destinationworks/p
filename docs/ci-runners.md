@@ -74,8 +74,11 @@ GitHub-hosted capacity:
 ## Runner prerequisites
 
 - Self-hosted runners have no privilege escalation; the administrator preinstalls `ripgrep`.
-- GitHub-hosted runners install `ripgrep` with `sudo apt-get` in a step guarded by
-  `runner.environment == 'github-hosted'`. No other step may call `sudo`.
+- GitHub-hosted runners install `ripgrep` and `fd-find` (the `fdfind` binary, which the find tool
+  accepts as a system `fd`) with `sudo apt-get` in a step guarded by
+  `runner.environment == 'github-hosted'`. No other step may call `sudo`. Without `fd`, the find
+  tests cannot download it from a hosted runner and fail with "fd is not available and could not be
+  downloaded", so a run overflowed to a hosted runner failed while the same commit passed on the pool.
 
 ## Out of scope
 

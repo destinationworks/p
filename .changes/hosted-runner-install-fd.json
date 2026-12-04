@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "None",
+  "reason": "CI-only: install fd-find next to ripgrep on the GitHub-hosted runner so build-check-test no longer fails the find tool tests when it overflows there."
+}
