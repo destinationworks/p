@@ -15,7 +15,7 @@ const QDRANT_ASSETS = {
 	},
 	"linux-x64": {
 		name: "qdrant-x86_64-unknown-linux-musl.tar.gz",
-		sha256: "b4faedcdf8c957bf1c8f2ab9b454636b87e056c116c99d49bd4f9fb2e634285",
+		sha256: "b4faedcdf8c9577bf1c8f2ab9b454636b87e056c116c99d49bd4f9fb2e634285",
 	},
 };
 

@@ -1,0 +1,23 @@
+# 2026-12-04 — The pinned Qdrant linux-x64 checksum was one character short
+
+- **Status:** Resolved
+- **Task/context:** First install of `p` on PC2 (Lubuntu, x86_64) with `./reinstall.sh` from `main` at `1df73d1bb`, after the same commit had reinstalled cleanly on the mini-PC.
+- **Unexpected observation or failure:** The build, relink and compaction checks passed, then the indexing service install stopped with `Failed to install code indexing service: Qdrant archive checksum mismatch for qdrant-x86_64-unknown-linux-musl.tar.gz`, followed by `Centralized install failed; no previous runtime is available to restore.`
+- **Evidence:**
+  - `scripts/indexing-qdrant-assets.js` pinned `b4faedcdf8c957bf…634285` for linux-x64: 63 hex characters. The other three digests have 64.
+  - The GitHub release API reports the asset digest `sha256:b4faedcdf8c9577bf…634285` for `qdrant-x86_64-unknown-linux-musl.tar.gz` in Qdrant v1.18.3: the pinned value lacks one `7`. The other three pinned digests equal their release digests.
+  - The value has not changed since it was added in `9174df09e` (2026-09-07). The mini-PC never downloaded the archive again because its Qdrant was already installed, so the gap stayed hidden until a machine without Qdrant installed.
+  - The only existing test asserted that each platform had an asset, not that its digest was well formed.
+- **Approaches tried:**
+  - **Attempt:** Suspect a corrupted or intercepted download on PC2.
+    - **Outcome:** Did not work
+    - **Why:** No download can match a 63-character digest; the release metadata settled it without downloading anything.
+  - **Attempt:** Extend `scripts/install-indexing-service.test.js` with a digest assertion.
+    - **Outcome:** Did not work
+    - **Why:** That file imports `indexing-service-health.js`, which needs the built `packages/code-index/dist`. A dependency-free test file runs anywhere, so the regression went into `scripts/indexing-qdrant-assets.test.js`.
+- **Root cause:** A transcription error when the digest was pinned, and no test that checked the digest's shape.
+- **Resolution:** The linux-x64 digest now equals the release digest. `scripts/indexing-qdrant-assets.test.js` requires a 64-character lowercase hex digest and the expected archive name for every supported target, and distinct digests. It is wired into `npm run test:scripts`.
+- **Verification:** The new test fails on the old value (`linux-x64 sha256`) and passes after the fix. The pinned digest was compared character by character with the GitHub release API digest.
+- **Prevention/follow-up:** When bumping `QDRANT_VERSION`, copy each digest from the release API (`gh api repos/qdrant/qdrant/releases/tags/v<version> --jq '.assets[] | [.name, .digest]'`) instead of retyping it. A fresh-machine install is the only path that exercises the download; a reinstall over an existing Qdrant skips it.
+- **Reusable learning:** Validate the shape of every pinned checksum in a test, and verify a pin against the publisher's metadata, because a reinstall on an already provisioned machine never exercises the download path.
+- **References:** `scripts/indexing-qdrant-assets.js`, `scripts/indexing-qdrant-assets.test.js`, `scripts/install-indexing-service.js`, commit `9174df09e`.
