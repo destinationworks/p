@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Fixed fresh code-indexing installs on Linux x64 failing with \"Qdrant archive checksum mismatch\": the pinned SHA-256 of the Qdrant 1.18.3 archive was one character short."
+}
