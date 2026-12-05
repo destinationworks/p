@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "None",
+  "reason": "Release workflow test matches each job with a non-global regex so a longer build job cannot fail the publish-npm check."
+}
