@@ -14,6 +14,14 @@ function job(name, nextName) {
   return workflow.slice(start, end);
 }
 
+// Per-job match: non-global, because a /g regex keeps lastIndex between test() calls, so a second
+// job would be searched from the first job's match offset. Counting uses its own /g copy.
+const validatedShaCheckout = /ref: \$\{\{ needs\.validate\.outputs\.release_sha \}\}/;
+
+function assertChecksOutValidatedSha(jobText) {
+  assert.match(jobText, validatedShaCheckout);
+}
+
 function assertImmediatelyPrecedes(jobText, firstStep, secondStep) {
   const first = jobText.indexOf(`name: ${firstStep}`);
   const next = jobText.indexOf("\n      - name:", first + firstStep.length);
@@ -47,17 +55,24 @@ test("validate installs locked dependencies before verifying the release certifi
 test("downstream release jobs checkout only the validated SHA", () => {
   const build = job("build", "publish-npm");
   const publish = job("publish-npm");
-  const shaCheckout = /ref: \$\{\{ needs\.validate\.outputs\.release_sha \}\}/g;
+  const shaCheckout = new RegExp(validatedShaCheckout.source, "g");
 
   assert.doesNotMatch(workflow, /source_ref|SOURCE_REF/);
   assert.equal(workflow.match(/ref: refs\/tags\/\$\{\{ env\.RELEASE_TAG \}\}/g)?.length, 1);
   assert.equal(workflow.match(shaCheckout)?.length, 2);
   assert.match(build, /needs: validate/);
   assert.match(publish, /needs: \[validate, build\]/);
-  assert.match(build, shaCheckout);
-  assert.match(publish, shaCheckout);
+  assertChecksOutValidatedSha(build);
+  assertChecksOutValidatedSha(publish);
   assert.doesNotMatch(build, /ref: refs\/tags\/|ref: \$\{\{ env\.RELEASE_TAG \}\}/);
   assert.doesNotMatch(publish, /ref: refs\/tags\/|ref: \$\{\{ env\.RELEASE_TAG \}\}/);
+});
+
+test("the validated-SHA checkout check does not depend on the previous job's length", () => {
+  const checkout = "ref: ${{ needs.validate.outputs.release_sha }}";
+  // A long job first, then a short one: a shared /g regex would search the second from offset 600.
+  assertChecksOutValidatedSha(`${"    # header line\n".repeat(40)}${checkout}`);
+  assertChecksOutValidatedSha(checkout);
 });
 
 test("downstream jobs fail closed if the remote tag moves before side effects", () => {
