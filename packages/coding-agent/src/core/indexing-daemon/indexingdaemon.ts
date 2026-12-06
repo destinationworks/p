@@ -1,4 +1,4 @@
-import fs, { type FSWatcher } from "node:fs";
+import type { FSWatcher } from "node:fs";
 import path from "node:path";
 import {
   type CodeRagService,
@@ -15,6 +15,7 @@ import { NO_INDEXING_TRAY } from "../indexing-tray-none.ts";
 import { computeIndexingVersion } from "../indexing-version.ts";
 import { DEFAULT_REPOSITORY_TIMEOUT_MS } from "./constants.ts";
 import { createDaemonServiceFactory } from "./daemon-service-factory.ts";
+import { createDefaultWatchFactory } from "./helpers.ts";
 import { do_drainWorker, do_requestRefresh, do_startDrain } from "./indexingdaemon-methods/health-check.ts";
 import {
   do_ensureBackends,
@@ -162,9 +163,7 @@ export class IndexingDaemon {
           await this.embeddingManager.stop();
         }
       });
-    this.watchFactory =
-      options.watchFactory ??
-      ((target, watchOptions, listener) => fs.watch(target, { ...watchOptions, encoding: "utf8" }, listener));
+    this.watchFactory = options.watchFactory ?? createDefaultWatchFactory(process.platform);
     // Only the service entry point passes a real tray; a library or test daemon shows none.
     this.trayManager = options.trayManager ?? NO_INDEXING_TRAY;
     this.indexingVersion = computeIndexingVersion();

@@ -178,6 +178,8 @@ Qwen3 embedding vectors use last non-padding token pooling with L2 normalization
 
 Common generated and dependency directories such as `.git`, `node_modules`, `dist`, `build`, `coverage`, `target`, and `storage` are ignored by the watcher. Repository discovery also applies `.gitignore`, secret-file exclusions, binary and file-size limits, and out-of-root symlink protection.
 
+macOS and Windows watch each repository with one native recursive watcher. On Linux the daemon places one inotify watch on each non-ignored directory, never on files, ignored directories, or symlinked directories, so a repository costs about as many of the user's `fs.inotify.max_user_watches` as it has source directories. (Node's own recursive `fs.watch` on Linux watches every file and directory, ignored trees included, and silently stops at the first watch it cannot place.) If a watch still cannot be placed, the daemon logs `Recursive file watch failed for <repository>`, watches only the repository root, and nested changes wait for the five-minute reconciliation; raise `fs.inotify.max_user_watches` and restart the service.
+
 The `semantic_search` tool checks the repository opt-in registry before accessing the index. When indexing is disabled or has not been approved, it returns `RAG_DISABLED` and directs the agent to exact search and file reads. Backend failures returned with an empty result are exposed as tool errors; a healthy ready index with no matching chunks is reported as a successful no-match result.
 
 ## Menu bar and system tray
