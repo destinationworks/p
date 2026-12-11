@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { safeLearning } from "./learning-content.js";
 import { canForget, canRead, effectiveProject, isProjectId } from "./project-policy.js";
 
 const PREFIX = "agent-memory-policy-v1:";
@@ -70,7 +71,7 @@ function compare(a, b) {
   return b.score - a.score || a.id.localeCompare(b.id);
 }
 
-export async function operate({ backend, policy, project: suppliedProject, workspace, operation, args }) {
+export async function operate({ backend, policy, project: suppliedProject, workspace, operation, args, generation }) {
   if (!isProjectId(suppliedProject) || !args || typeof args !== "object" || Array.isArray(args)) {
     throw new Error("Invalid Agent Memory request");
   }
@@ -83,6 +84,13 @@ export async function operate({ backend, policy, project: suppliedProject, works
   }
   if (operation === "search") {
     return search({ backend, policy, project, query: args.query, limit: args.limit ?? 5 });
+  }
+  if (operation === "learn") {
+    if (suppliedProject !== args.project || project !== args.project || typeof generation !== "string" ||
+      generation !== args.generation || !safeLearning(args.content)) {
+      throw new Error("Automatic learning scope or content could not be verified");
+    }
+    return operate({ backend, policy, project, workspace, operation: "save", args: { content: args.content, type: "fact" } });
   }
   if (operation === "save") {
     if (typeof args.content !== "string" || !args.content.trim() || args.content.length > MAX_CONTENT ||

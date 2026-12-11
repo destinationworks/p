@@ -29,7 +29,7 @@ async function main() {
     if (!response.ok) throw new Error("Agent Memory operation failed");
     return JSON.parse(await readStream(response.body, 2 * 1024 * 1024));
   };
-  const result = await operate({ backend, policy, project, workspace, operation, args });
+  const result = await operate({ backend, policy, project, workspace, operation, args, generation });
   if (readPrivateFile(policyPath, 64 * 1024, true) !== config) throw new Error("Agent Memory policy changed");
   process.stdout.write(JSON.stringify({ ...result, project, generation }) + "\n");
 }

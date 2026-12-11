@@ -150,3 +150,25 @@ test("shared project recall excludes the Assistant's independent personal store"
   });
   assert.deepEqual(result.results.map((result) => result.id), ["mem_a"]);
 });
+
+test("automatic learning requires the current generation and writes into its owner scope", async () => {
+  const { backend, requests } = mockBackend();
+  const generation = "7".repeat(64);
+  const content = "Verified astrolabe fixtures require an exclusive workspace lock.";
+  const options = { backend, policy, project: X, generation, operation: "learn" };
+  for (const args of [
+    { content, project: A, generation },
+    { content, project: X, generation: "8".repeat(64) },
+    { content: "A secret was included in this note.", project: X, generation },
+  ]) {
+    await assert.rejects(operate({ ...options, args }), /scope or content/u);
+  }
+  assert.equal(requests.length, 0);
+  assert.deepEqual(await operate({ ...options, args: { content, project: X, generation } }),
+    { id: "mem_new", saved: true });
+  assert.deepEqual(requests.map(({ method }) => method), ["POST", "GET"]);
+  for (const [project, expected] of [[X, [content]], [A, []]]) {
+    const { results } = await operate({ backend, policy, project, operation: "search", args: { query: "astrolabe" } });
+    assert.deepEqual(results.map((result) => result.content), expected);
+  }
+});

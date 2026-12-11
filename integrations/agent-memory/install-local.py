@@ -62,15 +62,15 @@ def write_json(path, transform):
     write(path, (json.dumps(original, ensure_ascii=False, indent=2) + "\n").encode(), expected=current)
 
 
-def add_hook(config, surface, timeout):
+def add_hook(config, surface, timeout, completion=False):
     command = shlex.join([NODE, str(LIB / "lifecycle-hook.js"), surface])
     hooks = config.setdefault("hooks" if surface != "antigravity" else "agentMemory", {})
     if surface == "antigravity":
-        events = hooks.setdefault("PreInvocation", [])
+        events = hooks.setdefault("Stop" if completion else "PreInvocation", [])
         if not any(handler.get("command") == command for handler in events):
             events.append({"type": "command", "command": command, "timeout": timeout})
         return
-    rules = hooks.setdefault("UserPromptSubmit", [])
+    rules = hooks.setdefault("Stop" if completion else "UserPromptSubmit", [])
     if any(handler.get("command") == command for group in rules for handler in group.get("hooks", [])):
         return
     handler = {"type": "command", "command": command, "timeout": timeout}
@@ -133,6 +133,7 @@ def install_runtime():
     for name in (
         "adapter.js", "lifecycle-hook.js", "mcp-server.js", "memory-cli.js", "package.json",
         "private-io.js", "project-policy.js", "session-context.js",
+        "antigravity-answer.js", "learning-content.js", "learning-hook.js",
     ):
         write(LIB / name, (SOURCE / name).read_bytes(), backup=False)
     write(LIB / "p-extension/index.ts", (SOURCE / "p-extension.ts").read_bytes(), backup=False)
@@ -153,7 +154,7 @@ def install_runtime():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=("runtime", "p", "codex", "claude", "antigravity"))
+    parser.add_argument("stage", choices=("runtime", "p", "codex", "claude", "antigravity", "codex-stop", "antigravity-stop"))
     args = parser.parse_args()
     if not NODE or not BROTLI:
         raise RuntimeError("The installer requires Node and Brotli")
@@ -162,13 +163,15 @@ def main():
     elif args.stage == "p":
         install_p()
     else:
+        surface = args.stage.removesuffix("-stop")
+        completion = args.stage.endswith("-stop")
         path = {
             "codex": HOME / ".codex/hooks.json",
             "claude": HOME / ".claude/settings.json",
             "antigravity": HOME / ".gemini/config/hooks.json",
-        }[args.stage]
-        write_json(path, lambda config: add_hook(config, args.stage, 35))
-        if args.stage == "codex":
+        }[surface]
+        write_json(path, lambda config: add_hook(config, surface, 35, completion))
+        if surface == "codex" and not completion:
             replace_codex_connector()
     print(f"Configured Agent Memory stage {args.stage}")
 

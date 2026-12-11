@@ -1,6 +1,8 @@
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { readStream } from "./private-io.js";
+import { singleAntigravityWorkspace } from "./antigravity-answer.js";
+import { invalidateAntigravityTurn, saveLearning } from "./learning-hook.js";
 import { recallTurn } from "./session-context.js";
 
 const blocked = "Agent Memory could not verify this request. If the project policy changed, open a new chat.";
@@ -9,13 +11,20 @@ export function hookResponse(surface, input, recall = recallTurn) {
   const antigravity = surface === "antigravity";
   const p = surface === "p" || surface === "orust";
   const event = input.hook_event_name ?? input.hookEventName;
+  if (event === "Stop") {
+    if (surface === "codex" || surface === "antigravity" || surface === "orust") saveLearning(surface, input);
+    return antigravity ? { decision: "stop" } : {};
+  }
   if (!p && event !== (antigravity ? "PreInvocation" : "UserPromptSubmit")) return {};
   try {
     if (antigravity && typeof input.invocationNum !== "number") throw new Error("Missing invocation number");
+    if (antigravity && input.invocationNum === 0) invalidateAntigravityTurn(input.conversationId);
     const context = recall({
       surface,
       session: input.session_id ?? input.conversationId,
       cwd: input.cwd,
+      turn: antigravity ? (input.invocationNum === 0 && singleAntigravityWorkspace(input) ? "current" : undefined)
+        : input.turn_id,
       prompt: antigravity && input.invocationNum > 0 ? "" : input.prompt ?? input.lastUserInput ?? "",
     });
     if (p) return { ok: true, context };
