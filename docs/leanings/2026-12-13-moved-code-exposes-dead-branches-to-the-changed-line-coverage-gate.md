@@ -1,0 +1,23 @@
+# 2026-12-13 — Moving code into a new file exposes its dead branches to the changed-line coverage gate
+
+- **Status:** Resolved
+- **Task/context:** CI on `main` failed at 7fd19f267 ("strip ANSI in test verification and allow color flags"), which was pushed straight to `main` without a pull request.
+- **Unexpected observation or failure:** `scripts/check-changed-coverage.js --base ff9d997b1` reported 94.74% changed-line coverage, below the 99% gate. The nine uncovered lines were all in `test-selector-matching.ts`: the `catch` around `new RegExp(selector, "u")`, and the backslash-escape and character-class branches of the selector-alternative splitter.
+- **Evidence:**
+  - The same code had lived in `test-invocation-selection.ts` since 9174df09e (September 2026). It only counted as changed when 7fd19f267 moved it into a new file.
+  - `SAFE_TEST_NAME_SELECTOR_PATTERN` (`^[\p{L}\p{N}\s._:/=,'^$|*-]+$`) rejects `\`, `[`, `(`, `{`, `?` and `+` before either branch can run, and a separate check rejects any `*` that is not part of `.*`. An admitted selector therefore holds only literals, anchors, `.`, `.*` and `|`.
+  - The remaining `new RegExp(selector, "u").test("")` empty-match check is redundant too. An alternative that matches the empty string can hold only `^`, `$` and `.*`, so it has no three-character term, and the term check already rejects it.
+  - Over 3,000,000 random selectors drawn from that alphabet plus regex metacharacters, the original function and the simplified one returned the same result every time (359,458 accepted). An independent exhaustive check of every selector up to six characters over 19 characters found no compile failure and no splitter difference.
+- **Approaches tried:**
+  - **Attempt:** Write tests that drive selectors with escapes, classes and invalid regexes into those branches.
+    - **Outcome:** Did not work.
+    - **Why:** Every such selector is rejected by the safe-pattern gate first, so the branches are unreachable. Tests can only pin the rejection.
+  - **Attempt:** Delete the unreachable branches and the redundant empty-match check, split alternatives with `split("|")`, and add contract tests written against the old code before the change.
+    - **Outcome:** Worked.
+    - **Why:** The deletion preserves behavior for every input, which the 37-case contract suite passes before and after. AGENTS.md requires deleting dead code rather than suppressing it.
+- **Root cause:** Defensive regex-syntax handling was written for a broader selector alphabet than the safe pattern ever admitted. The changed-line gate only sees code on the lines a push touches, so the dead branches stayed hidden until a refactor moved them. Pushing directly to `main` skipped the pull-request run of the same gate.
+- **Resolution:** `isConcreteTestNameSelector` now applies the safe-pattern and `*` gates and then requires a non-generic term in every `|` alternative. It no longer compiles a RegExp. `task-verification-test-name-selector-concreteness.test.ts` pins acceptance, empty and generic-word rejection, safe-subset rejection, and the end-to-end effect: an escaped `-t` selector withholds requirement evidence.
+- **Verification:** The focused selector suites pass, and `test-selector-matching.ts` reaches 100% statement and branch coverage under them.
+- **Prevention/follow-up:** Before a file-split refactor, run the changed-line coverage check locally, since moved code counts as new. Land refactors through a pull request so the gate runs before `main` turns red.
+- **Reusable learning:** Uncovered lines in a pure code move are usually pre-existing dead code, not missing tests. Prove the branch is unreachable, then delete it behind contract tests. Do not fabricate inputs the guards already reject.
+- **References:** `packages/coding-agent/src/core/task-verification/taskverificationcontroller-methods/test-selector-matching.ts`, `packages/coding-agent/test/task-verification-test-name-selector-concreteness.test.ts`, CI run 48662263397.
