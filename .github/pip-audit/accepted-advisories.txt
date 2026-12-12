@@ -1,0 +1,15 @@
+# Advisories that .github/workflows/pip-audit.yml accepts for packages/code-index/requirements.txt.
+# Format: <advisory id> <package>==<version> <reason>
+# scripts/pip-audit-gate.test.js requires each entry's exact pin in requirements.txt, so upgrading the
+# package fails the test until its entries are removed with the upgrade that fixes them.
+#
+# transformers fixes these only in 5.x. optimum-onnx 0.1.0, the latest release (its upstream main
+# still requires transformers<4.58), provides optimum.onnxruntime for the macOS ONNX Runtime CoreML
+# and Ryzen AI embedding paths and fails to import under transformers 5.x, so transformers stays on
+# 4.57.6 until those paths stop depending on optimum-onnx.
+PYSEC-2025-217 transformers==4.57.6 X-CLIP checkpoint conversion script; code-index never runs conversion scripts.
+PYSEC-2026-2288 transformers==4.57.6 Trainer._load_rng_state torch.load; code-index never trains.
+PYSEC-2026-2289 transformers==4.57.6 config.json _attn_implementation_internal; needs a malicious configured model repository.
+PYSEC-2026-2290 transformers==4.57.6 LightGlue model loading; code-index loads only the configured embedding model.
+PYSEC-2026-3929 transformers==4.57.6 tokenizer chat_template save path traversal; needs a malicious configured model repository.
+PYSEC-2026-4174 transformers==4.57.6 load_custom_generate remote module write; code-index never generates text.

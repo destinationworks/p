@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Pinned the code-index PyTorch runtime to 2.13.0 to fix CVE-2025-3000 and added a daily pip-audit gate with documented exceptions for its Python requirements."
+}

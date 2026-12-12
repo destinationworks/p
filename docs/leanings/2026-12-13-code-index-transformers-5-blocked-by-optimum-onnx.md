@@ -1,0 +1,24 @@
+# 2026-12-13 — Code-index transformers 5 upgrade is blocked by optimum-onnx, and Intel macOS pins do not install
+
+- **Status:** Partial
+- **Task/context:** A trivy scan of `packages/code-index/requirements.txt` reported torch 2.2.2 (Intel macOS, critical, for example CVE-2025-32434), torch 2.12.1 (CVE-2025-3000, fixed in 2.13.0) and transformers 4.57.6 (high, fixed only in 5.x). The task was to upgrade torch and transformers and add a `pip-audit` gate.
+- **Unexpected observation or failure:**
+  - `optimum-onnx==0.1.0`, pinned for macOS and installed by the Ryzen AI installer, declares `transformers<4.58.0`; under transformers 5.27.1 `from optimum.onnxruntime import ORTModelForFeatureExtraction` fails with `ImportError: cannot import name 'is_offline_mode' from 'transformers.utils'`.
+  - The Intel macOS pin set has not installed since `onnxruntime==1.28.0; sys_platform == "darwin"` was added: ONNX Runtime 1.28.0 publishes no x86_64 macOS wheel and no sdist, and `uv pip compile --python-platform x86_64-apple-darwin` reports the requirements unsatisfiable.
+  - Under Rosetta, torch 2.2.2 with the pinned numpy 2.5.1 prints `Failed to initialize NumPy: _ARRAY_API not found` and `torch.zeros(2).numpy()` raises `RuntimeError: Numpy is not available`, which breaks sentence-transformers encoding.
+  - In bash 3.2 (macOS runners), `while ...; done < missing-file` under `set -euo pipefail` prints the redirection error and continues, so the first audit script ran pip-audit without its accepted list. `scripts/pip-audit-code-index.sh` now checks the file first, and `scripts/pip-audit-gate.test.js` runs the script under `/bin/bash` against a missing list.
+  - transformers 5 loads models in their checkpoint dtype by default: `SentenceTransformer("Qwen/Qwen3-Embedding-0.6B")` came up in bfloat16 instead of float32, and embeddings drifted by up to 0.002 and lost unit norm. The embedding server passes `model_kwargs={"dtype": ...}` explicitly; `PyTorchBackend` (benchmarks and parity tests) does not.
+- **Evidence:** PyPI JSON for torch shows x86_64 macOS wheels only up to 2.2.2; transformers 5.x requires `torch>=2.4` (5.10) or `torch>=2.6` (5.27); `optimum-onnx` has no release after 0.1.0 and its upstream `pyproject.toml` still pins `transformers>=4.36,<4.58.0`. Qwen3-Embedding-0.6B embeddings under torch 2.13.0 + transformers 4.57.6 were bit-identical to torch 2.12.1 (maximum absolute difference 0.0).
+- **Approaches tried:**
+  - **Attempt:** transformers 5.27.1 with torch 2.13.0 and sentence-transformers 5.6.0.
+    - **Outcome:** Partial
+    - **Why:** sentence-transformers encodes correctly and pip-audit is clean, but optimum-onnx cannot import, and the default dtype changes to bfloat16 where callers do not pass one.
+  - **Attempt:** torch 2.13.0 with transformers 4.57.6.
+    - **Outcome:** Worked
+    - **Why:** It fixes CVE-2025-3000; CPU, ROCm 7.2 and CUDA 12.6 wheels exist for 2.13.0; optimum still imports.
+- **Root cause:** optimum-onnx has not released transformers 5 support, and PyTorch and ONNX Runtime stopped publishing Intel macOS wheels.
+- **Resolution:** torch is 2.13.0 wherever wheels exist, and `selectTorchInstallPlan` installs the same version. transformers stays on 4.57.6 with its six advisories listed in `.github/pip-audit/accepted-advisories.txt`, each bound to the exact pin. `.github/workflows/pip-audit.yml` audits the requirements with a hash-pinned pip-audit on Linux x86_64 and macOS arm64. The Intel macOS pins are unchanged; whether to drop or repair that platform is an owner decision.
+- **Verification:** `pip-audit -r packages/code-index/requirements.txt` with the accepted list reports no other advisory on macOS arm64; `scripts/pip-audit-gate.test.js` and `scripts/indexing-torch-requirements.test.js` pass.
+- **Prevention/follow-up:** Replace `optimum.onnxruntime` in `embedding_backends/onnx_backend.py`, the CoreML path in `embedding_server.py` and `embedding_backends/amd_ryzen_ai_vitis_backend.py` with a direct ONNX Runtime loader, upgrade optimum-intel for the OpenVINO path, pass `dtype=float32` in `PyTorchBackend`, then move to transformers 5.10.0 or newer and delete the accepted advisories. Decide whether Intel macOS stays supported. Audit `requirements-coreai.txt` (torch 2.9.0, transformers 4.57.6, `coreai-torch` 0.4.1 caps torch at 2.11.0).
+- **Reusable learning:** Before upgrading a pinned ML dependency, check the declared bounds of every package installed beside it (including installer overlays installed with `--no-deps`), confirm wheels exist for each pinned platform, and compare model dtype and embeddings before and after.
+- **References:** `packages/code-index/requirements.txt`, `scripts/indexing-install-plans.js`, `.github/workflows/pip-audit.yml`, `.github/pip-audit/accepted-advisories.txt`, `packages/coding-agent/docs/code-indexing.md`.
