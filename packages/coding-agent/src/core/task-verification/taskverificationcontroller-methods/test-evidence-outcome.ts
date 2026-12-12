@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { stripAnsi } from "../../../utils/ansi.ts";
 import type { TaskVerificationEvidence } from "../types.ts";
 import { focusedShellInvocation } from "./focused-shell-command.ts";
 import { commandContainsTestInvocation } from "./test-command-invocation.ts";
@@ -41,10 +42,11 @@ function missingPackageScriptEvidence(
   if (!manager || !PACKAGE_MANAGERS.has(manager)) return undefined;
   const requestedScript = requestedPackageScript(manager, words ?? []);
   if (!requestedScript) return undefined;
-  const reportedScript = missingScriptName(manager, output);
+  const cleanOutput = stripAnsi(output);
+  const reportedScript = missingScriptName(manager, cleanOutput);
   const packageDirectory = resolve(sessionCwd, invocation?.workingDirectory ?? ".");
   if (reportedScript !== requestedScript || !packageScriptIsAbsent(packageDirectory, requestedScript)) return undefined;
-  return { canonicalOutput: missingScriptOutputIsCanonical(manager, output, requestedScript) };
+  return { canonicalOutput: missingScriptOutputIsCanonical(manager, cleanOutput, requestedScript) };
 }
 
 function requestedPackageScript(manager: string, words: readonly string[]): string | undefined {

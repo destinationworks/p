@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { AfterToolCallContext } from "@dst0/p-agent-core";
+import { stripAnsi } from "../../utils/ansi.ts";
 import {
   BASELINE_METHODS,
   BASH_MUTATION_PATTERN,
@@ -206,7 +207,7 @@ export function describeToolCall(toolName: string, args: unknown): string {
 export function summarizeOutput(content: AfterToolCallContext["result"]["content"]): string {
   const value = content
     .filter((part) => part.type === "text")
-    .map((part) => part.text)
+    .map((part) => stripAnsi(part.text))
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();

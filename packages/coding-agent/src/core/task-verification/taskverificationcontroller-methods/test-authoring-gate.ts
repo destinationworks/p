@@ -1,18 +1,22 @@
-import { relative, resolve } from "node:path";
 import type {
   AfterToolCallContext,
   AfterToolCallResult,
   BeforeToolCallContext,
   BeforeToolCallResult,
 } from "@dst0/p-agent-core";
-import { TEST_OPT_OUT_PATTERN, TEST_PATH_PATTERN, TEST_REQUEST_PATTERN } from "../constants.ts";
+import { TEST_OPT_OUT_PATTERN, TEST_REQUEST_PATTERN } from "../constants.ts";
 import { tokenizeShellCommands } from "../git-command-classification.ts";
 import type { TaskVerificationController } from "../taskverificationcontroller.ts";
 import { MAX_UNVERIFIED_TEST_PATHS } from "../test-authoring-state-validation.ts";
 import { isDirectMutationTool, isShellTool, pathArgument, shellCommand } from "../tool-classification.ts";
 import type { TaskVerificationEvidence } from "../types.ts";
 import { commandContainsTestInvocation, focusedTestInvocation } from "./test-command-invocation.ts";
-import { hasPositivePassingTestResult, testInvocationSelection } from "./test-invocation-selection.ts";
+import {
+  hasPositivePassingTestResult,
+  testInvocationSelection,
+  unsupportedTestOptions,
+} from "./test-invocation-selection.ts";
+import { normalizedTestPath, npxNodeSelections, selectionNamesPath } from "./test-path-matching.ts";
 import { captureTestWorkspaceSnapshot, changedTestPaths } from "./test-workspace-snapshot.ts";
 
 const TEST_REQUIRED_PATTERN =
@@ -157,26 +161,45 @@ export function clearVerifiedTestPaths(
     return undefined;
   }
   const selection = testInvocationSelection(invocation);
-  if (selection.vacuous || !hasPositivePassingTestResult(fullOutput)) return undefined;
+  if (selection.vacuous) {
+    const badOptions = unsupportedTestOptions(invocation);
+    return badOptions.length > 0
+      ? `The test command did not clear changed-test debt because it used unsupported option(s): ${badOptions.join(", ")}. Run a direct test command without them.`
+      : "The test command did not clear changed-test debt because its test selection was unresolved or vacuous. Run a direct test command covering the pending test paths.";
+  }
+  if (!hasPositivePassingTestResult(fullOutput)) {
+    return "The test command exited without error but produced no recognized passing test summary, so changed-test debt was not cleared. Run a direct test command with standard runner summary output.";
+  }
   const startedPaths = new Set(started.unverifiedTestPaths);
   const eligible = pending.filter((testPath) => startedPaths.has(testPath));
   const matched = eligible.filter((testPath) => selectionNamesPath(self, selection.pathSelectors, testPath));
   const clearsAll = selection.broad;
-  if (matched.length === 0 && !clearsAll) return undefined;
+  if (matched.length === 0 && !clearsAll) {
+    return self.state.unverifiedTestPathOverflow && pending.length === 0
+      ? "Changed tests overflowed exact tracking; run a direct broad test command to clear remaining workspace test debt."
+      : undefined;
+  }
 
   const verified = clearsAll ? pending : matched;
   const verifiedSet = new Set(verified);
   const remaining = pending.filter((testPath) => !verifiedSet.has(testPath));
+  const overflowRemains = clearsAll ? false : self.state.unverifiedTestPathOverflow;
   self.state = {
     ...self.state,
     unverifiedTestPaths: remaining,
-    unverifiedTestPathOverflow: clearsAll ? false : self.state.unverifiedTestPathOverflow,
+    unverifiedTestPathOverflow: overflowRemains,
     updatedAt: new Date().toISOString(),
   };
   self.persistState();
-  return remaining.length === 0
-    ? `Verified the pending test-authoring batch: ${verified.join(", ")}.`
-    : `Verified test path(s): ${verified.join(", ")}. Still unverified: ${remaining.join(", ")}.`;
+  if (remaining.length === 0 && !overflowRemains) {
+    return verified.length > 0
+      ? `Verified the pending test-authoring batch: ${verified.join(", ")}.`
+      : "Cleared remaining workspace test-authoring debt with a broad test run.";
+  }
+  if (remaining.length === 0) {
+    return `Verified test path(s): ${verified.join(", ")}. Run a direct broad test command to clear remaining workspace test debt.`;
+  }
+  return `Verified test path(s): ${verified.join(", ")}. Still unverified: ${remaining.join(", ")}.`;
 }
 
 export function unverifiedTestPathsGate(
@@ -218,28 +241,6 @@ export function appendTestMutationGuidance(
   };
 }
 
-function normalizedTestPath(self: TaskVerificationController, filePath: string | undefined): string | undefined {
-  if (!filePath) return undefined;
-  const normalized = relative(self.sessionManager.getCwd(), resolve(self.sessionManager.getCwd(), filePath)).replaceAll(
-    "\\",
-    "/",
-  );
-  if (
-    normalized.length > 500 ||
-    /[\u0000-\u001f\u007f]/u.test(normalized) ||
-    normalized.startsWith("../") ||
-    normalized === ".." ||
-    !validStoredTestPath(normalized)
-  ) {
-    return undefined;
-  }
-  return normalized;
-}
-
-function validStoredTestPath(filePath: string): boolean {
-  return TEST_PATH_PATTERN.test(filePath);
-}
-
 function mutationTestPaths(self: TaskVerificationController, context: BeforeToolCallContext): string[] {
   const directPath = isDirectMutationTool(context.toolCall.name) ? pathArgument(context.args) : undefined;
   const command = isShellTool(context.toolCall.name) ? shellCommand(context.args) : undefined;
@@ -269,31 +270,4 @@ function testVerificationOptedOut(self: TaskVerificationController): boolean {
     }
   }
   return false;
-}
-
-function selectionNamesPath(
-  self: TaskVerificationController,
-  candidates: readonly string[],
-  testPath: string,
-): boolean {
-  return candidates.some((candidate) => normalizedTestPath(self, candidate) === testPath);
-}
-
-function npxNodeSelections(self: TaskVerificationController, descriptor: string, pending: readonly string[]): string[] {
-  for (const words of tokenizeShellCommands(descriptor)) {
-    const npxIndex = words.findIndex((word) => word.split("/").pop() === "npx");
-    if (npxIndex < 0) continue;
-    let nodeIndex = npxIndex + 1;
-    while (words[nodeIndex]?.startsWith("-")) {
-      const option = words[nodeIndex]!;
-      nodeIndex += ["-c", "--call", "-p", "--package"].includes(option) && !option.includes("=") ? 2 : 1;
-    }
-    if (words[nodeIndex]?.split("/").pop() !== "node") continue;
-    const testIndex = words.indexOf("--test", nodeIndex + 1);
-    if (testIndex < 0) continue;
-    return pending.filter((path) =>
-      words.slice(testIndex + 1).some((candidate) => normalizedTestPath(self, candidate) === path),
-    );
-  }
-  return [];
 }
