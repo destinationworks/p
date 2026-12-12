@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { RagStatus } from "@dst0/p-code-index";
 import { DAEMON_LOCK_INITIALIZATION_GRACE_MS, MANUAL_PRIORITY_OFFSET } from "./constants.ts";
-import type { DaemonLock, RepositoryRuntime } from "./types.ts";
+import { DirectoryTreeWatcher } from "./directory-tree-watcher.ts";
+import type { DaemonLock, RepositoryRuntime, WatchFactory } from "./types.ts";
 
 const IGNORED_WATCH_PATH_PATTERN =
   /(?:^|[\\/])(?:\.git|\.hg|\.p|\.svn|\.venv|build|coverage|dist|node_modules|storage|target)(?:[\\/]|$)/;
@@ -50,6 +51,18 @@ export function canonicalizePath(value: string): string {
 
 export function isIgnoredWatchPath(filename: string): boolean {
   return IGNORED_WATCH_PATH_PATTERN.test(filename);
+}
+
+/**
+ * macOS and Windows watch a tree natively with one handle. Elsewhere Node emulates `recursive` with a watch per
+ * file, ignored trees included, and hides failed watches, so the daemon watches each non-ignored directory itself.
+ */
+export function createDefaultWatchFactory(platform: NodeJS.Platform): WatchFactory {
+  const nativeRecursive = platform === "darwin" || platform === "win32";
+  return (target, options, listener) =>
+    options.recursive && !nativeRecursive
+      ? new DirectoryTreeWatcher(target, listener, { isIgnored: isIgnoredWatchPath })
+      : fs.watch(target, { ...options, encoding: "utf8" }, listener);
 }
 
 export function safeErrorMessage(error: unknown): string {

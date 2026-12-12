@@ -1,5 +1,9 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { isIgnoredWatchPath } from "../src/core/indexing-daemon/helpers.ts";
+import { DirectoryTreeWatcher } from "../src/core/indexing-daemon/directory-tree-watcher.ts";
+import { createDefaultWatchFactory, isIgnoredWatchPath } from "../src/core/indexing-daemon/helpers.ts";
 import { IndexingDaemon } from "../src/core/indexing-daemon/indexingdaemon.ts";
 
 describe("indexing daemon path filtering", () => {
@@ -55,5 +59,22 @@ describe("indexing daemon path filtering", () => {
     await denseEnabled.releaseEmbeddingDevice();
     expect(waited).toBe(true);
     expect(stopped).toBe(true);
+  });
+
+  it.each([
+    ["linux", true, true],
+    ["freebsd", true, true],
+    ["darwin", true, false],
+    ["win32", true, false],
+    ["linux", false, false],
+  ] as const)("on %s with recursive %s uses the directory tree watcher: %s", (platform, recursive, expected) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "p-default-watch-factory-"));
+    const watcher = createDefaultWatchFactory(platform)(root, { recursive }, () => {});
+    try {
+      expect(watcher instanceof DirectoryTreeWatcher).toBe(expected);
+    } finally {
+      watcher.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
