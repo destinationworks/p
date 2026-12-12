@@ -1,0 +1,40 @@
+# 2026-12-13 — `npm update <pkg>` can downgrade a hoisted toolchain major
+
+- **Status:** Resolved
+- **Task/context:** Clear the production `npm audit` findings that had kept the daily `npm audit` workflow red since early December 2026. One finding was Vite 7.3.5 (advisories for `>=7.0.0 <=7.3.6`), pulled in by Vitest.
+- **Unexpected observation or failure:** Three different refresh paths each moved Vite the wrong way:
+  - `npm update protobufjs ws vite @aws-sdk/xml-builder undici --ignore-scripts` changed the hoisted root `node_modules/vite` from 7.3.5 to 6.4.6, a major-version downgrade of Vitest's Vite.
+  - A plain `npm install` after bumping Vitest selected Vite 8.4.2, which adds rolldown, lightningcss and their per-platform native bindings.
+  - Bumping the site's own dev-only Vite from 6.4.3 to 6.4.6 made npm apply the root `esbuild: 0.28.1` override to it. The site build then failed with esbuild errors ("Transforming destructuring to the configured target environment ... is not supported yet").
+- **Evidence:**
+  - A lockfile diff of `node_modules/*` versions against `HEAD` showed `vite 7.3.5 -> 6.4.6` after `npm update`, and `vite 7.3.5 -> 8.4.2` plus 30 new `@rolldown/*` and `lightningcss-*` entries after `npm install`.
+  - `npm ls vite esbuild` on `main` shows a second Vite consumer, `packages/site`. It pins Vite 6.4.3 for `@vitejs/plugin-react` 4.3.4 (peer range up to `^6.0.0`) and keeps a nested esbuild 0.25.12 that `npm ls` already marks "invalid" against the root override.
+- **Approaches tried:**
+  - **Attempt:** `npm update` naming `vite` along with the other transitive packages.
+    - **Outcome:** Did not work.
+    - **Why:** npm re-resolved the hoisted Vite against every Vite edge in the workspace tree, including the site plugin's peer range, and settled on the newest Vite 6.
+  - **Attempt:** Plain `npm install --ignore-scripts` after the Vitest pin change.
+    - **Outcome:** Partial.
+    - **Why:** It cleared the advisory but jumped to Vite 8 through Vitest's `^6.0.0 || ^7.0.0 || ^8.0.0` range, an unrelated toolchain major (the same trap as the 2026-09-22 Vitest remediation).
+  - **Attempt:** Bump the site to Vite 6.4.6, then keep its nested esbuild with a version-scoped override, `"vite@6.4.6": { "esbuild": "0.25.12" }`.
+    - **Outcome:** Did not work.
+    - **Why:** npm also applied the scoped override to Vitest's Vite 7 and to `tsx`, which left `npm ls` invalid.
+  - **Attempt:** Edit the lockfile by hand instead.
+    - Set the root `node_modules/vite` entry to 7.3.7 and remove the Vite-8-only nodes.
+    - Restore the site's lock nodes from `main`, then change only `packages/site/node_modules/vite` to 6.4.6 (registry integrity from `npm view vite@<v> dist.integrity`; same dependency ranges as 6.4.3). Its nested esbuild 0.25.12 stays as on `main`.
+    - Then run `npm install --ignore-scripts` twice and confirm the lockfile does not change.
+    - **Outcome:** Worked.
+    - **Why:** npm keeps a locked version that satisfies every edge. Vitest and `@vitest/mocker` accept Vite 7, and npm already tolerates the site's nested esbuild exception on `main`.
+- **Root cause:** `npm update` and lockfile regeneration choose versions for hoisted and nested packages from all edges and overrides in the workspace. They do not try to keep the installed major or a previously tolerated nested exception.
+- **Resolution:** Root Vite is 7.3.7 and the site's dev-only Vite is 6.4.6, the patched releases of their existing majors. The site keeps the nested esbuild 0.25.12 it builds with on `main`. That esbuild version is outside GHSA-g7r4-m6w7-qqqr (`>=0.27.3 <0.28.1`), the advisory the root esbuild override exists for.
+- **Verification:**
+  - `npm ls vite` shows `vitest` and `@vitest/mocker` on 7.3.7.
+  - `npm ls vite` shows the site on 6.4.6.
+  - `npm audit` and `npm audit --omit=dev` report 0 vulnerabilities.
+  - `npm ci --ignore-scripts`, `npm run build` and the site's `vite build` succeed on the committed lockfile.
+- **Prevention/follow-up:**
+  - After any security lockfile refresh, diff the `node_modules/*` versions against `HEAD`, and reject downgrades and new majors that the advisory does not require.
+  - Do not pass a shared toolchain package to `npm update` when two workspaces pin different majors of it.
+  - Moving the site to Vite 7 would remove the nested esbuild exception.
+- **Reusable learning:** `npm update <pkg>` is not "patch within the current major": in a workspace it can move a hoisted package down a major as easily as up. Pin the intended lock entry, let npm verify it, and build every consumer of the package.
+- **References:** `package-lock.json`, `packages/site/package.json`, [2026-09-22 Vitest audit remediation](2026-09-22-vitest-audit-remediation.md).
