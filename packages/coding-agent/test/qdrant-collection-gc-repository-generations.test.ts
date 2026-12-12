@@ -81,7 +81,7 @@ describe("Qdrant collection GC repository liveness", () => {
     ]);
 
     expect(deleted).toEqual([disabled, abandonedBuild]);
-    expect(result).toEqual({ deleted: 2, failed: 0, retained: 1 });
+    expect(result).toEqual({ deleted: 2, failed: 0, retained: 1, removedDirectories: 0 });
   });
 
   it.each([

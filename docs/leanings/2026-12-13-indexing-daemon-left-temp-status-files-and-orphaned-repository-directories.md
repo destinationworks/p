@@ -1,0 +1,28 @@
+# 2026-12-13 — The indexing daemon left temporary status files and orphaned repository directories behind
+
+- **Status:** Resolved
+- **Task/context:** A manual end-to-end pass over the Linux directory-watch fix (#215) on a Linux host and a macOS host, followed by a cleanup of the hosts' `~/.p/agent` state.
+- **Unexpected observation or failure:** Two kinds of leftovers that nothing ever removed:
+  - `indexing-service-status.json.<pid>.tmp` files: three on the Linux host (all empty, from October) and six on the macOS host (empty or complete JSON, October). Every writer pid was dead.
+  - `code-rag/<repository-id>/` directories (manifest, BM25 vocabulary) whose Qdrant collections the collection GC had already deleted: the previous generation of two repositories whose `origin` remote changed when the repositories moved to a new GitHub owner, and a removed test repository. Each directory's manifest still named its deleted collection.
+- **Evidence:**
+  - `writeIndexingServiceStatus` wrote `<status>.<pid>.tmp` and renamed it with no cleanup on failure. A write that fails part-way (for example `ENOSPC`, which matches the empty files) or a failed rename left the file. A daemon killed between the write and the rename, which matches the complete files, also left it.
+  - `collectObsoleteQdrantCollections` deleted unprotected collections but never touched `code-rag/<id>/` directories. The Qdrant collection list and the data directory showed the stale directories next to the live ones.
+- **Approaches tried:**
+  - **Attempt:** Make an unreadable repository directory count as a GC failure.
+    - **Outcome:** Did not work.
+    - **Why:** `readCollectionProtectionSnapshot` deliberately fails closed when it cannot read a manifest or a refresh lock, so the whole pass stops before directory cleanup. That is the intended safety behaviour, so the test was dropped.
+  - **Attempt:** Remove the temporary file in a `catch` around the write and rename, and sweep temporary status files whose writer pid is dead when the daemon starts, after it acquires the daemon lock.
+    - **Outcome:** Worked.
+    - **Why:** Only the lock holder writes the status file. A sweep that also skips live pids cannot race a writer that is still running.
+  - **Attempt:** Remove repository directories in the collection GC pass when nothing protects them, none of their referenced collections remain, and none of their direct entries changed for one GC interval (24 hours). Only names matching a repository id (64 hexadecimal characters) are considered.
+    - **Outcome:** Worked.
+    - **Why:** It reuses the same protection snapshot (live current directories, superseded generations with a pending rebuild, unreachable roots) and the same refresh-lock and deletion-allowed gates, so it can never remove what the collection pass would keep. The name filter matters on hosts where the Qdrant storage itself lives inside the code-rag data directory.
+- **Root cause:** The status writer had no failure cleanup, and nothing collected the code-rag side of a repository generation after its Qdrant collection was gone.
+- **Resolution:** `writeIndexingServiceStatus` removes its temporary file on any failure and rethrows. `removeStaleIndexingStatusTempFiles` runs at daemon start, and an error there is logged without blocking start. The collection GC also removes stale repository directories and reports `removedDirectories`.
+- **Verification:**
+  - `test/indexing-status-temp-files.test.ts`: real rename failure, simulated `ENOSPC` part-way through the write, the sweep keeping its own, live and unrelated files, a missing agent directory, daemon start, and an unlistable agent directory.
+  - `test/qdrant-collection-gc-repository-directories.test.ts`: superseded generation, same-pass deletion, unreferenced directory, young collection, recently changed directory, live current directory, unreachable root, pending rebuild checkpoint, a `qdrant` storage directory and a 63-character name never touched, active refresh lock, deletion not allowed, and a removal failure.
+- **Prevention/follow-up:** None open.
+- **Reusable learning:** An atomic "write temp, then rename" must remove the temp file on every failure path, and whoever owns the final file should sweep temp files of dead writers at startup. When a collection GC deletes one half of a generation (the Qdrant collection), the same pass must collect the other half (the on-disk manifest and vocabulary). Restrict it to names it created, because shared data directories can hold unrelated state.
+- **References:** `packages/coding-agent/src/core/indexing-service.ts`, `packages/coding-agent/src/core/indexing-daemon/helpers.ts`, `packages/coding-agent/src/core/indexing-daemon/qdrant-collection-garbage-collector.ts`, `packages/coding-agent/docs/code-indexing.md`.

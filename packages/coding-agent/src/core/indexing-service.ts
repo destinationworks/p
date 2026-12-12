@@ -141,8 +141,14 @@ export function writeIndexingServiceStatus(agentDir: string, value: IndexingServ
   const filePath = path.join(agentDir, INDEXING_SERVICE_STATUS_FILE);
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const temporaryPath = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(temporaryPath, `${JSON.stringify(value, undefined, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(temporaryPath, filePath);
+  try {
+    fs.writeFileSync(temporaryPath, `${JSON.stringify(value, undefined, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(temporaryPath, filePath);
+  } catch (error) {
+    // A failed write (disk full) or rename must not leave its temporary file behind.
+    fs.rmSync(temporaryPath, { force: true });
+    throw error;
+  }
 }
 
 export function getIndexingRuntimeProvenance(daemonPath: string | undefined): IndexingRuntimeProvenance | undefined {
