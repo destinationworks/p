@@ -153,27 +153,29 @@ export function do_handleRegistryWatchError(self: IndexingDaemon): void {
 
 export function do_watchRepository(self: IndexingDaemon, runtime: RepositoryRuntime, useRecursive = true): void {
   if (self.disposed || self.quiescing || runtime.watcher) return;
+  const handleFailure = (error: unknown) => {
+    if (!useRecursive) {
+      self.handleRepositoryWatchError(runtime);
+      return;
+    }
+    // A root-only watch misses nested changes, so make the degradation (often an exhausted inotify limit) visible.
+    self.log(
+      "error",
+      `Recursive file watch failed for ${runtime.root}: ${safeErrorMessage(error)}. Watching only the repository root; nested changes wait for the periodic reconcile.`,
+    );
+    runtime.watcher?.close();
+    runtime.watcher = null;
+    self.watchRepository(runtime, false);
+  };
   try {
     const watcher = self.watchFactory(runtime.root, { recursive: useRecursive }, (_eventType, filename) => {
       if (filename !== null && isIgnoredWatchPath(String(filename))) return;
       self.requestRefresh(runtime, true);
     });
-    watcher.on("error", () => {
-      if (useRecursive) {
-        runtime.watcher?.close();
-        runtime.watcher = null;
-        self.watchRepository(runtime, false);
-      } else {
-        self.handleRepositoryWatchError(runtime);
-      }
-    });
+    watcher.on("error", handleFailure);
     runtime.watcher = watcher;
-  } catch {
-    if (useRecursive) {
-      self.watchRepository(runtime, false);
-    } else {
-      self.handleRepositoryWatchError(runtime);
-    }
+  } catch (error) {
+    handleFailure(error);
   }
 }
 

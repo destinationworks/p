@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Watch indexed repositories on Linux with one inotify watch per non-ignored directory, so file changes queue a refresh within seconds instead of waiting for the five-minute reconcile once Node's per-file recursive watcher silently exhausted the inotify limit."
+}
