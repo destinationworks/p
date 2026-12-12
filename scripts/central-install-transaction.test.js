@@ -65,6 +65,24 @@ test("a failed restoration reports both failures without hiding the candidate er
   assert.match(result.stderr, /failed to restore/i);
 });
 
+test("only the restoration of the previous runtime is marked as restoring a verified runtime", (context) => {
+  const state = setup(context, 37, 0);
+  for (const [directory, label, code] of [[state.candidate, "candidate", 37], [state.prior, "prior", 0]]) {
+    fs.writeFileSync(
+      path.join(directory, "reinstall.sh"),
+      `#!/bin/bash\nprintf '${label}:%s\\n' "\${P_INDEXING_RESTORING_VERIFIED_RUNTIME:-unset}" >> "$P_INSTALL_TEST_EVENTS"\nexit ${code}\n`,
+      { mode: 0o700 },
+    );
+  }
+  const result = spawnSync(
+    "bash",
+    ["-c", 'source "$1"; run_centralized_install_candidate "$2" "$3"', "bash", transaction, state.candidate, state.prior],
+    { encoding: "utf8", env: { ...process.env, P_INSTALL_TEST_EVENTS: state.events, P_INDEXING_RESTORING_VERIFIED_RUNTIME: "" } },
+  );
+  assert.equal(result.status, 37, result.stderr);
+  assert.equal(fs.readFileSync(state.events, "utf8"), "candidate:unset\nprior:1\n");
+});
+
 test("one home install lock excludes different agent directories and verifies inherited ownership", (context) => {
   const state = setup(context, 0, 0);
   const installRoot = path.join(state.root, "install");

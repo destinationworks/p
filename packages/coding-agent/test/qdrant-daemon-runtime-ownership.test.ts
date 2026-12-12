@@ -88,7 +88,10 @@ describe("Qdrant daemon runtime ownership proof", () => {
 
     await runtime.startMaintenance();
     await vi.waitFor(() =>
-      expect(onLog).toHaveBeenCalledWith("debug", "Qdrant collection GC deleted 0, retained 0, failed 0"),
+      expect(onLog).toHaveBeenCalledWith(
+        "debug",
+        "Qdrant collection GC deleted 0, retained 0, failed 0, removed 0 stale repository directories",
+      ),
     );
     await runtime.garbageCollector.stop();
 

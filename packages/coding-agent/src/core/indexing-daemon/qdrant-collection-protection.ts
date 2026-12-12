@@ -17,6 +17,10 @@ export interface LiveRepository {
 
 export interface CollectionProtectionSnapshot {
   collections: Set<string>;
+  /** Repository directory names whose collections are protected, including live current ones. */
+  protectedDirectories: Set<string>;
+  /** Collections each repository directory references through its manifest or rebuild checkpoint. */
+  directoryCollections: Map<string, string[]>;
   refreshInProgress: boolean;
 }
 
@@ -72,7 +76,9 @@ export function readCollectionProtectionSnapshot(
   }
 
   const collections = new Set<string>();
+  const protectedDirectories = new Set<string>();
   const protect = (directory: RepositoryDirectoryReferences) => {
+    protectedDirectories.add(directory.repositoryId);
     for (const reference of [directory.manifest, directory.checkpoint]) {
       if (reference) collections.add(reference.collection);
     }
@@ -92,7 +98,14 @@ export function readCollectionProtectionSnapshot(
       if (!superseded) protect(directory);
     }
   }
-  return { collections, refreshInProgress };
+  const directoryCollections = new Map<string, string[]>();
+  for (const directory of directories.values()) {
+    const referenced = [directory.manifest, directory.checkpoint].flatMap((reference) =>
+      reference ? [reference.collection] : [],
+    );
+    directoryCollections.set(directory.repositoryId, referenced);
+  }
+  return { collections, protectedDirectories, directoryCollections, refreshInProgress };
 }
 
 function referencesRoot(directory: RepositoryDirectoryReferences, root: string): boolean {

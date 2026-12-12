@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "When a reinstall fails and restores the previous runtime, a semantic-search smoke that fails only for a transient reason (such as too little free memory for the embedding model) no longer leaves the code-indexing service stopped: the restored, previously verified service now starts and the failure is reported."
+}

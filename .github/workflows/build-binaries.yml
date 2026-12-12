@@ -197,6 +197,8 @@ jobs:
           fi
 
   publish-npm:
+    # npm trusted publishing (GitHub OIDC) accepts only GitHub-hosted runners: on a self-hosted
+    # runner the token's runner_environment claim is "self-hosted" and npm rejects the publish.
     runs-on: ubuntu-latest
     needs: [validate, build]
     environment: npm-publish

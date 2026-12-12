@@ -55,7 +55,7 @@ describe("Qdrant garbage collection failure contracts", () => {
     });
 
     expect(deleteCollection.mock.calls.map(([collection]) => collection)).toEqual([failed, boundary]);
-    expect(result).toEqual({ deleted: 1, failed: 1, retained: 3 });
+    expect(result).toEqual({ deleted: 1, failed: 1, retained: 3, removedDirectories: 0 });
   });
 
   it("fails closed before inventory when the repository metadata directory is missing", async () => {
@@ -129,7 +129,7 @@ describe("Qdrant garbage collection failure contracts", () => {
       .fn()
       .mockRejectedValueOnce(new Error("inventory unavailable"))
       .mockRejectedValueOnce("untyped failure")
-      .mockResolvedValueOnce({ deleted: 0, failed: 0, retained: 0 });
+      .mockResolvedValueOnce({ deleted: 0, failed: 0, retained: 0, removedDirectories: 0 });
     const onLog = vi.fn();
     const garbageCollector = new QdrantCollectionGarbageCollector(collect, onLog);
 
@@ -141,13 +141,16 @@ describe("Qdrant garbage collection failure contracts", () => {
 
     await vi.advanceTimersByTimeAsync(QDRANT_COLLECTION_GC_INTERVAL_MS);
     expect(collect).toHaveBeenCalledTimes(3);
-    expect(onLog).toHaveBeenCalledWith("debug", "Qdrant collection GC deleted 0, retained 0, failed 0");
+    expect(onLog).toHaveBeenCalledWith(
+      "debug",
+      "Qdrant collection GC deleted 0, retained 0, failed 0, removed 0 stale repository directories",
+    );
     await garbageCollector.stop();
   });
 
   it("retries a pass skipped for unproven ownership long before the next daily run", async () => {
     vi.useFakeTimers();
-    const collect = vi.fn().mockResolvedValue({ deleted: 0, failed: 0, retained: 0 });
+    const collect = vi.fn().mockResolvedValue({ deleted: 0, failed: 0, retained: 0, removedDirectories: 0 });
     const isOwnedStorage = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
     const onLog = vi.fn();
     const garbageCollector = new QdrantCollectionGarbageCollector(collect, onLog, isOwnedStorage);
