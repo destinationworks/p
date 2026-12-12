@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "None",
+  "reason": "Workflow comment and learning record only: the npm publish job stays on a GitHub-hosted runner because npm trusted publishing rejects self-hosted OIDC tokens."
+}
