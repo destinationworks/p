@@ -18,3 +18,21 @@ export async function runRealSemanticSearchSmoke(environment, options = {}) {
   if (result.status !== 0) throw new Error(`Semantic-search smoke exited with status ${result.status}`);
   return result;
 }
+
+/**
+ * Runs the semantic-search smoke before the code-indexing service starts. A fresh install fails on a
+ * failed smoke. When reinstall.sh is restoring a runtime that already passed this smoke at its own
+ * install (P_INDEXING_RESTORING_VERIFIED_RUNTIME=1), the failure is reported and the service starts
+ * anyway, so a transient condition such as low free memory cannot leave indexing stopped.
+ */
+export async function verifySemanticSearchBeforeStart(environment, options = {}) {
+  try {
+    return await runRealSemanticSearchSmoke(environment, options);
+  } catch (error) {
+    if ((options.env ?? process.env).P_INDEXING_RESTORING_VERIFIED_RUNTIME !== "1") throw error;
+    console.warn(
+      `${error instanceof Error ? error.message : String(error)} while restoring a previously verified runtime; starting its code-indexing service anyway.`,
+    );
+    return undefined;
+  }
+}

@@ -68,7 +68,9 @@ run_centralized_install_candidate() {
     fi
 
     echo "Centralized install failed; restoring the previous verified runtime: $PREVIOUS_RUNTIME" >&2
-    if bash "$PREVIOUS_RUNTIME/reinstall.sh"; then
+    # The previous runtime passed its semantic-search smoke when it was installed; a failure now
+    # (for example, too little free memory for the embedding model) must not leave indexing stopped.
+    if P_INDEXING_RESTORING_VERIFIED_RUNTIME=1 bash "$PREVIOUS_RUNTIME/reinstall.sh"; then
         echo "Previous p runtime restored; the candidate install remains failed." >&2
     else
         echo "Failed to restore the previous p runtime; inspect CLI and service paths before retrying." >&2

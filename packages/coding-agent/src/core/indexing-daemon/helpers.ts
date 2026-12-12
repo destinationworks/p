@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { RagStatus } from "@dst0/p-code-index";
+import { INDEXING_SERVICE_STATUS_FILE } from "../indexing-service.ts";
 import { DAEMON_LOCK_INITIALIZATION_GRACE_MS, MANUAL_PRIORITY_OFFSET } from "./constants.ts";
 import { DirectoryTreeWatcher } from "./directory-tree-watcher.ts";
 import type { DaemonLock, RepositoryRuntime, WatchFactory } from "./types.ts";
@@ -98,6 +99,30 @@ export function isProcessRunning(pid: number): boolean {
   } catch (error) {
     return error instanceof Error && "code" in error && error.code === "EPERM";
   }
+}
+
+const STATUS_TEMP_FILE_PATTERN = new RegExp(`^${INDEXING_SERVICE_STATUS_FILE.replaceAll(".", "\\.")}\\.(\\d+)\\.tmp$`);
+
+/**
+ * Removes status temporary files whose writer is gone: a daemon killed between the write and
+ * the rename of its status file leaves `<status>.<pid>.tmp` behind. Returns the removed names.
+ */
+export function removeStaleIndexingStatusTempFiles(agentDir: string): string[] {
+  let names: string[];
+  try {
+    names = fs.readdirSync(agentDir);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
+    throw error;
+  }
+  const removed: string[] = [];
+  for (const name of names) {
+    const pid = Number(STATUS_TEMP_FILE_PATTERN.exec(name)?.[1]);
+    if (!Number.isSafeInteger(pid) || pid === process.pid || isProcessRunning(pid)) continue;
+    fs.rmSync(path.join(agentDir, name), { force: true });
+    removed.push(name);
+  }
+  return removed;
 }
 
 export function acquireDaemonLock(agentDir: string): DaemonLock {

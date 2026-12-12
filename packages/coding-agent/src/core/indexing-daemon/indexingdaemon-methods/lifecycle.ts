@@ -1,7 +1,13 @@
 import fs from "node:fs";
 import { isIndexingServiceEnabled } from "../../indexing-daemon-config.ts";
 import { isTrayEnabled } from "../../indexing-tray-manager.ts";
-import { acquireDaemonLock, releaseDaemonLock, safeErrorMessage, shouldRefreshRuntime } from "../helpers.ts";
+import {
+  acquireDaemonLock,
+  releaseDaemonLock,
+  removeStaleIndexingStatusTempFiles,
+  safeErrorMessage,
+  shouldRefreshRuntime,
+} from "../helpers.ts";
 import type { IndexingDaemon } from "../indexingdaemon.ts";
 import type { IndexingDaemonStopOptions } from "../types.ts";
 
@@ -15,6 +21,13 @@ export async function do_start(self: IndexingDaemon): Promise<void> {
   if (self.disposed) throw new Error("Indexing daemon has been disposed");
   fs.mkdirSync(self.options.agentDir, { recursive: true, mode: 0o700 });
   self.daemonLock = acquireDaemonLock(self.options.agentDir);
+  try {
+    // Only the lock holder writes the status file, so leftovers from dead writers are safe to remove.
+    const removed = removeStaleIndexingStatusTempFiles(self.options.agentDir);
+    if (removed.length > 0) self.log("debug", `Removed stale status temporary files: ${removed.join(", ")}`);
+  } catch (error) {
+    self.log("error", `Could not clean stale status temporary files: ${safeErrorMessage(error)}`);
+  }
   try {
     // Only the lock holder owns the tray. Start it before Qdrant and the registry sync, which can
     // take minutes after a restart; until the first status write it shows "Starting...".

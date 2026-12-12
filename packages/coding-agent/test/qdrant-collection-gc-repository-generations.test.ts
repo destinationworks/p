@@ -81,7 +81,7 @@ describe("Qdrant collection GC repository liveness", () => {
     ]);
 
     expect(deleted).toEqual([disabled, abandonedBuild]);
-    expect(result).toEqual({ deleted: 2, failed: 0, retained: 1 });
+    expect(result).toEqual({ deleted: 2, failed: 0, retained: 1, removedDirectories: 0 });
   });
 
   it.each([
@@ -213,11 +213,13 @@ describe("Qdrant collection GC repository liveness", () => {
     const readLiveRepositories = vi
       .fn<() => Array<{ root: string; repositoryId: string | undefined }>>()
       .mockReturnValueOnce([...sequence[0]])
+      .mockReturnValueOnce([...sequence[1]])
+      // The third read protects repository directories right before stale ones are removed.
       .mockReturnValueOnce([...sequence[1]]);
 
     const { deleted } = await collect(dataDirectory, [live], readLiveRepositories);
 
-    expect(readLiveRepositories).toHaveBeenCalledTimes(2);
+    expect(readLiveRepositories).toHaveBeenCalledTimes(3);
     expect(deleted).toEqual([]);
   });
 
