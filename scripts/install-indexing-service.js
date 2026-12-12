@@ -40,7 +40,7 @@ import { computeIndexingRuntimeConfigFingerprint } from "../packages/coding-agen
 import { IndexingTrayManager } from "../packages/coding-agent/dist/core/indexing-tray-manager.js";
 import { computeIndexingVersion } from "../packages/coding-agent/dist/core/indexing-version.js";
 import { getQdrantAsset, getQdrantExtractionArgs, QDRANT_VERSION } from "./indexing-qdrant-assets.js";
-import { runRealSemanticSearchSmoke } from "./indexing-semantic-smoke-runner.js";
+import { verifySemanticSearchBeforeStart } from "./indexing-semantic-smoke-runner.js";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(SCRIPT_DIR, "..");
@@ -352,7 +352,7 @@ async function installDarwin(plist, environment, reuseApproved, serviceEnabled =
     console.log("Code indexing service is disabled (serviceEnabled: false); updated LaunchAgent without starting daemon.");
     return;
   }
-  await runRealSemanticSearchSmoke(environment);
+  await verifySemanticSearchBeforeStart(environment);
   run("launchctl", ["enable", `gui/${uid}/${SERVICE_LABEL}`], { allowFailure: true });
   run("launchctl", ["bootstrap", `gui/${uid}`, plistPath]);
   run("launchctl", ["kickstart", "-k", `gui/${uid}/${SERVICE_LABEL}`]);
@@ -391,7 +391,7 @@ async function installLinux(unit, environment, reuseApproved, serviceEnabled = t
     console.log("Code indexing service is disabled (serviceEnabled: false); updated unit without starting daemon.");
     return;
   }
-  await runRealSemanticSearchSmoke(environment);
+  await verifySemanticSearchBeforeStart(environment);
   run("systemctl", ["--user", "enable", "--now", `${SERVICE_LABEL}.service`]);
   run("systemctl", ["--user", "is-active", "--quiet", `${SERVICE_LABEL}.service`]);
 }

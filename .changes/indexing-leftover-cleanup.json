@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Stop the code-indexing daemon from leaving data behind: a failed status write no longer leaves its temporary file, startup removes temporary status files of dead writers, and collection GC now also removes code-rag repository directories whose collections are gone instead of keeping their manifests and BM25 files forever."
+}

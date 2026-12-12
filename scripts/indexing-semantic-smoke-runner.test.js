@@ -5,7 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 
-import { runRealSemanticSearchSmoke } from "./indexing-semantic-smoke-runner.js";
+import { runRealSemanticSearchSmoke, verifySemanticSearchBeforeStart } from "./indexing-semantic-smoke-runner.js";
 
 test("semantic smoke cannot leave reinstall waiting forever after reporting search success", { skip: process.platform === "win32" }, async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "p-semantic-smoke-lifecycle-"));
@@ -94,6 +94,50 @@ test("semantic smoke reports a nonzero child exit", async () => {
   fs.writeFileSync(scriptPath, "process.exit(7);\n");
   try {
     await assert.rejects(runRealSemanticSearchSmoke({}, { scriptPath, timeoutMs: 10_000 }), /status 7/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a failed smoke stops a fresh install before its service starts", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "p-semantic-smoke-install-"));
+  const scriptPath = path.join(directory, "failed-smoke.js");
+  fs.writeFileSync(scriptPath, "process.exit(3);\n");
+  try {
+    await assert.rejects(verifySemanticSearchBeforeStart({}, { scriptPath, timeoutMs: 10_000, env: {} }), /status 3/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a failed smoke still lets a restored, previously verified runtime start its service", async (context) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "p-semantic-smoke-restore-"));
+  const scriptPath = path.join(directory, "failed-smoke.js");
+  fs.writeFileSync(scriptPath, "process.exit(4);\n");
+  const warnings = context.mock.method(console, "warn", () => {});
+  try {
+    const result = await verifySemanticSearchBeforeStart(
+      {},
+      { scriptPath, timeoutMs: 10_000, env: { P_INDEXING_RESTORING_VERIFIED_RUNTIME: "1" } },
+    );
+    assert.equal(result, undefined);
+    assert.equal(warnings.mock.callCount(), 1);
+    assert.match(String(warnings.mock.calls[0].arguments[0]), /status 4.*restoring a previously verified runtime/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a passing smoke is returned unchanged while restoring", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "p-semantic-smoke-restore-pass-"));
+  const scriptPath = path.join(directory, "passing-smoke.js");
+  fs.writeFileSync(scriptPath, "console.log('ok');\n");
+  try {
+    const result = await verifySemanticSearchBeforeStart(
+      {},
+      { scriptPath, timeoutMs: 10_000, env: { P_INDEXING_RESTORING_VERIFIED_RUNTIME: "1" } },
+    );
+    assert.equal(result.status, 0);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

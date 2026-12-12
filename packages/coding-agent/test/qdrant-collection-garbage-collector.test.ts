@@ -57,7 +57,7 @@ describe("Qdrant collection garbage collection", () => {
     });
 
     expect(deleted).toEqual([oldOrphan]);
-    expect(result).toEqual({ deleted: 1, failed: 0, retained: 4 });
+    expect(result).toEqual({ deleted: 1, failed: 0, retained: 4, removedDirectories: 0 });
   });
 
   it("fails closed when persisted collection references cannot be trusted", async () => {
@@ -103,7 +103,7 @@ describe("Qdrant collection garbage collection", () => {
     });
 
     expect(deleteCollection).not.toHaveBeenCalled();
-    expect(result).toEqual({ deleted: 0, failed: 0, retained: 1 });
+    expect(result).toEqual({ deleted: 0, failed: 0, retained: 1, removedDirectories: 0 });
   });
 
   it("stops deleting between candidates when the daemon begins shutdown", async () => {
@@ -129,7 +129,7 @@ describe("Qdrant collection garbage collection", () => {
 
     expect(deleteCollection).toHaveBeenCalledOnce();
     expect(deleteCollection).toHaveBeenCalledWith(first);
-    expect(result).toEqual({ deleted: 1, failed: 0, retained: 1 });
+    expect(result).toEqual({ deleted: 1, failed: 0, retained: 1, removedDirectories: 0 });
   });
 
   it("blocks deletion when a refresh starts during the collection inventory", async () => {
@@ -158,7 +158,7 @@ describe("Qdrant collection garbage collection", () => {
     });
 
     expect(deleteCollection).not.toHaveBeenCalled();
-    expect(result).toEqual({ deleted: 0, failed: 0, retained: 1 });
+    expect(result).toEqual({ deleted: 0, failed: 0, retained: 1, removedDirectories: 0 });
   });
 
   it("protects both manifests when a refresh commits during the collection inventory", async () => {
@@ -185,7 +185,7 @@ describe("Qdrant collection garbage collection", () => {
     });
 
     expect(deleteCollection).not.toHaveBeenCalled();
-    expect(result).toEqual({ deleted: 0, failed: 0, retained: 2 });
+    expect(result).toEqual({ deleted: 0, failed: 0, retained: 2, removedDirectories: 0 });
   });
 
   it("retains managed-looking collections that do not use the exact generation grammar", async () => {
@@ -206,12 +206,12 @@ describe("Qdrant collection garbage collection", () => {
     });
 
     expect(deleteCollection).not.toHaveBeenCalled();
-    expect(result).toEqual({ deleted: 0, failed: 0, retained: 1 });
+    expect(result).toEqual({ deleted: 0, failed: 0, retained: 1, removedDirectories: 0 });
   });
 
   it("runs immediately, repeats every 24 hours, and stops cleanly", async () => {
     vi.useFakeTimers();
-    const collect = vi.fn().mockResolvedValue({ deleted: 0, failed: 0, retained: 0 });
+    const collect = vi.fn().mockResolvedValue({ deleted: 0, failed: 0, retained: 0, removedDirectories: 0 });
     const garbageCollector = new QdrantCollectionGarbageCollector(collect);
 
     await garbageCollector.start();
@@ -229,7 +229,7 @@ describe("Qdrant collection garbage collection", () => {
 
   it("revalidates ownership before every daily collection pass", async () => {
     vi.useFakeTimers();
-    const collect = vi.fn().mockResolvedValue({ deleted: 0, failed: 0, retained: 0 });
+    const collect = vi.fn().mockResolvedValue({ deleted: 0, failed: 0, retained: 0, removedDirectories: 0 });
     const isOwnedStorage = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     const garbageCollector = new QdrantCollectionGarbageCollector(collect, undefined, isOwnedStorage);
 
@@ -248,7 +248,7 @@ describe("Qdrant collection garbage collection", () => {
     const collect = vi.fn(
       () =>
         new Promise<QdrantCollectionGcResult>((resolve) => {
-          finishCollection = () => resolve({ deleted: 0, failed: 0, retained: 0 });
+          finishCollection = () => resolve({ deleted: 0, failed: 0, retained: 0, removedDirectories: 0 });
         }),
     );
     const garbageCollector = new QdrantCollectionGarbageCollector(collect);
@@ -276,7 +276,7 @@ describe("Qdrant collection garbage collection", () => {
           finishOwnership = () => resolve(true);
         }),
     );
-    const collect = vi.fn().mockResolvedValue({ deleted: 0, failed: 0, retained: 0 });
+    const collect = vi.fn().mockResolvedValue({ deleted: 0, failed: 0, retained: 0, removedDirectories: 0 });
     const garbageCollector = new QdrantCollectionGarbageCollector(collect, undefined, isOwnedStorage);
 
     const running = garbageCollector.start();
