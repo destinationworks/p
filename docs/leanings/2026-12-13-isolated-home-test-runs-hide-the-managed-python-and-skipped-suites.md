@@ -1,0 +1,28 @@
+# 2026-12-13 — Isolated-HOME `./test.sh` runs lose the managed Python, and `set -e` hides skipped suites
+
+- **Status:** Resolved
+- **Task/context:** Validating the npm-audit dependency PR with the full non-e2e suite on a Mac where several agent sessions shared the machine. To keep `test.sh` from moving the real `~/.p/agent/auth.json`, the suite ran with an isolated `HOME`.
+- **Unexpected observation or failure:**
+  - `./test.sh` exited 1 after every workspace's Vitest suite had passed. `scripts/code-index-python-tests.js` reported that `python3` lacks numpy and found no managed indexing venv.
+  - The log contained no `test:scripts` or `test:release-audit` output at all.
+  - A later run, started alongside a second full suite, failed four CLI-spawning coding-agent tests and `scripts/bounded-process-command.test.js` with 30–60 s timeouts.
+- **Evidence:**
+  - The interpreter search derives the managed venv path from `os.homedir()` (`~/.p/agent/indexing-service/venv/bin/python`), so a temporary `HOME` hides it.
+  - `test.sh` runs `npm run test --workspaces` under `set -e`, so the workspace failure aborted the script before `npm run test:scripts` and `npm run test:release-audit`.
+  - The timeouts coincided with a host load average above 200. On isolated reruns each failing file passed, or a different CLI test timed out instead.
+- **Approaches tried:**
+  - **Attempt:** Rerun the Python tests with `P_CODE_INDEX_TEST_PYTHON` pointing at the real managed venv.
+    - **Outcome:** Worked.
+    - **Why:** The override is the first interpreter candidate. All 134 Python tests passed.
+  - **Attempt:** Run `npm run test:scripts` and `npm run test:release-audit` explicitly after the workspace suites.
+    - **Outcome:** Worked.
+    - **Why:** They surfaced the one load-induced `bounded-process-command` timeout, which passed 8/8 in isolation. `test:release-audit` passed 86/86.
+  - **Attempt:** Run two full suites in parallel to save time.
+    - **Outcome:** Did not work.
+    - **Why:** CLI-spawning tests share the host CPU with every other session and exceed their fixed timeouts.
+- **Root cause:** Test-environment coupling. HOME-relative discovery of the managed venv, `set -e` short-circuiting the script, and fixed timeouts that assume an unloaded host.
+- **Resolution:** Run isolated-HOME suites with `P_CODE_INDEX_TEST_PYTHON` set, finish `test:scripts` and `test:release-audit` explicitly when a workspace suite fails, and run one full suite at a time. AGENTS.md now states this under Commands.
+- **Verification:** With those adjustments, every workspace suite, the code-index Python tests, `test:scripts` and `test:release-audit` passed for the npm-audit PR. CI on the dedicated runner then passed `build-check-test` on the exact head.
+- **Prevention/follow-up:** The AGENTS.md Commands rule. A later improvement could make `test.sh` continue past a workspace failure and report all suites before exiting non-zero.
+- **Reusable learning:** An isolated `HOME` protects real credentials but also hides HOME-derived tool discovery, so pass those paths in explicitly. A `set -e` runner that stops early is not evidence that the later suites passed.
+- **References:** `test.sh`, `scripts/code-index-python-tests.js`, `scripts/bounded-process-command.test.js`, AGENTS.md Commands section.
