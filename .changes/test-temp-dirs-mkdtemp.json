@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "None",
+  "reason": "Test-only change: coding-agent tests create temp directories with mkdtempSync instead of Math.random names, guarded by a source-scan test."
+}

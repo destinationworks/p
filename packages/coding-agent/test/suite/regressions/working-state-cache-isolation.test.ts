@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentMessage } from "@dst0/p-agent-core";
@@ -106,8 +106,7 @@ describe("working state cache isolation", () => {
   }
 
   async function createRuntimeForTest(responses: string[]) {
-    const tempDir = join(tmpdir(), `pi-cache-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    mkdirSync(tempDir, { recursive: true });
+    const tempDir = mkdtempSync(join(tmpdir(), "pi-cache-"));
 
     const faux = registerFauxProvider({
       models: [{ id: "faux-1", reasoning: false }],
@@ -408,8 +407,7 @@ describe("working state cache isolation", () => {
   }, 30000);
 
   it("does not truncate restored session messages before compaction", async () => {
-    const tempDir = join(tmpdir(), `pi-cache-reload-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    mkdirSync(tempDir, { recursive: true });
+    const tempDir = mkdtempSync(join(tmpdir(), "pi-cache-reload-"));
 
     const faux = registerFauxProvider({
       models: [{ id: "faux-reload", reasoning: false, contextWindow: 32768 }],

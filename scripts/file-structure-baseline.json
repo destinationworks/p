@@ -425,11 +425,11 @@
   },
   "packages/coding-agent/test/agent-session-real-mini-pc-compaction.test.ts": {
     "classes": 0,
-    "lines": 370
+    "lines": 369
   },
   "packages/coding-agent/test/agent-session-real-state-update.test.ts": {
     "classes": 0,
-    "lines": 656
+    "lines": 655
   },
   "packages/coding-agent/test/agent-session-retry.test.ts": {
     "classes": 1,
@@ -449,7 +449,7 @@
   },
   "packages/coding-agent/test/auth-storage.test.ts": {
     "classes": 0,
-    "lines": 616
+    "lines": 615
   },
   "packages/coding-agent/test/compaction-extensions.test.ts": {
     "classes": 0,
@@ -485,7 +485,7 @@
   },
   "packages/coding-agent/test/git-update.test.ts": {
     "classes": 0,
-    "lines": 484
+    "lines": 483
   },
   "packages/coding-agent/test/indexing-reinstall-lifecycle.test.ts": {
     "classes": 1,
@@ -505,7 +505,7 @@
   },
   "packages/coding-agent/test/model-registry.test.ts": {
     "classes": 0,
-    "lines": 1680
+    "lines": 1679
   },
   "packages/coding-agent/test/model-resolver.test.ts": {
     "classes": 0,
@@ -517,7 +517,7 @@
   },
   "packages/coding-agent/test/package-manager.test.ts": {
     "classes": 1,
-    "lines": 2431
+    "lines": 2430
   },
   "packages/coding-agent/test/prompt-templates.test.ts": {
     "classes": 0,
@@ -573,7 +573,7 @@
   },
   "packages/coding-agent/test/suite/agent-session-prompt.test.ts": {
     "classes": 0,
-    "lines": 1182
+    "lines": 1181
   },
   "packages/coding-agent/test/suite/agent-session-queue.test.ts": {
     "classes": 0,
@@ -585,7 +585,7 @@
   },
   "packages/coding-agent/test/suite/agent-session-runtime.test.ts": {
     "classes": 0,
-    "lines": 588
+    "lines": 584
   },
   "packages/coding-agent/test/suite/agent-session-state-update-tool.test.ts": {
     "classes": 0,
@@ -597,7 +597,7 @@
   },
   "packages/coding-agent/test/suite/regressions/working-state-cache-isolation.test.ts": {
     "classes": 0,
-    "lines": 509
+    "lines": 507
   },
   "packages/coding-agent/test/suite/structured-state.test.ts": {
     "classes": 0,
@@ -629,7 +629,7 @@
   },
   "packages/coding-agent/test/utilities.ts": {
     "classes": 0,
-    "lines": 315
+    "lines": 314
   },
   "packages/tui/src/autocomplete.ts": {
     "classes": 1,

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -15,9 +15,8 @@ describe("Continuous Learnings System", () => {
   let tempGlobal: string;
 
   beforeEach(() => {
-    tempCwd = join(tmpdir(), `p-learnings-main-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-    tempGlobal = join(tmpdir(), `p-learnings-global-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-    mkdirSync(tempCwd, { recursive: true });
+    tempCwd = mkdtempSync(join(tmpdir(), "p-learnings-main-"));
+    tempGlobal = mkdtempSync(join(tmpdir(), "p-learnings-global-"));
     mkdirSync(tempGlobal, { recursive: true });
   });
 

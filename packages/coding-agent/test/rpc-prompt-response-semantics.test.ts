@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent } from "@dst0/p-agent-core";
@@ -92,8 +92,7 @@ function createRuntimeHost(options: { withAuth: boolean; responseDelayMs: number
   runtimeHost: AgentSessionRuntime;
   cleanup: () => Promise<void>;
 } {
-  const tempDir = join(tmpdir(), `pi-rpc-prompt-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  mkdirSync(tempDir, { recursive: true });
+  const tempDir = mkdtempSync(join(tmpdir(), "pi-rpc-prompt-"));
 
   const model = options.model ?? getModel("anthropic", "claude-sonnet-4-5");
   if (!model) {
