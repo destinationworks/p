@@ -71,7 +71,15 @@ def add_hook(config, surface, timeout, completion=False):
             events.append({"type": "command", "command": command, "timeout": timeout})
         return
     rules = hooks.setdefault("Stop" if completion else "UserPromptSubmit", [])
-    if any(handler.get("command") == command for group in rules for handler in group.get("hooks", [])):
+    matched = False
+    for group in rules:
+        for handler in group.get("hooks", []):
+            if handler.get("command") != command:
+                continue
+            matched = True
+            if surface == "claude" and handler.get("onFailure") == "block":
+                del handler["onFailure"]
+    if matched:
         return
     handler = {"type": "command", "command": command, "timeout": timeout}
     rules.append({"hooks": [handler]})
