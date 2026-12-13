@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "None",
+  "reason": "Remove unreachable escape, character-class, and invalid-regex handling and a redundant empty-match regex from the test-name selector check, and pin its contract with tests; selector classification is unchanged."
+}
