@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { RagStatus } from "@dst0/p-code-index";
+import { INDEXED_REPOS_FILE } from "../indexed-repos.ts";
 import { INDEXING_SERVICE_STATUS_FILE } from "../indexing-service.ts";
 import { DAEMON_LOCK_INITIALIZATION_GRACE_MS, MANUAL_PRIORITY_OFFSET } from "./constants.ts";
 import { DirectoryTreeWatcher } from "./directory-tree-watcher.ts";
@@ -101,13 +102,18 @@ export function isProcessRunning(pid: number): boolean {
   }
 }
 
-const STATUS_TEMP_FILE_PATTERN = new RegExp(`^${INDEXING_SERVICE_STATUS_FILE.replaceAll(".", "\\.")}\\.(\\d+)\\.tmp$`);
+const escapeFileName = (name: string) => name.replaceAll(".", "\\.");
+const TEMP_FILE_PATTERNS = [
+  new RegExp(`^${escapeFileName(INDEXING_SERVICE_STATUS_FILE)}\\.(\\d+)\\.tmp$`),
+  new RegExp(`^${escapeFileName(INDEXED_REPOS_FILE)}\\.(\\d+)\\.\\d+\\.tmp$`),
+];
 
 /**
- * Removes status temporary files whose writer is gone: a daemon killed between the write and
- * the rename of its status file leaves `<status>.<pid>.tmp` behind. Returns the removed names.
+ * Removes status and registry temporary files whose writer is gone: a process killed between the
+ * write and the rename leaves `<status>.<pid>.tmp` or `<registry>.<pid>.<ms>.tmp` behind. A file of
+ * a live writer is kept, since the registry has writers besides the daemon. Returns the removed names.
  */
-export function removeStaleIndexingStatusTempFiles(agentDir: string): string[] {
+export function removeStaleIndexingTempFiles(agentDir: string): string[] {
   let names: string[];
   try {
     names = fs.readdirSync(agentDir);
@@ -117,7 +123,8 @@ export function removeStaleIndexingStatusTempFiles(agentDir: string): string[] {
   }
   const removed: string[] = [];
   for (const name of names) {
-    const pid = Number(STATUS_TEMP_FILE_PATTERN.exec(name)?.[1]);
+    const match = TEMP_FILE_PATTERNS.map((pattern) => pattern.exec(name)).find((result) => result !== null);
+    const pid = Number(match?.[1]);
     if (!Number.isSafeInteger(pid) || pid === process.pid || isProcessRunning(pid)) continue;
     fs.rmSync(path.join(agentDir, name), { force: true });
     removed.push(name);

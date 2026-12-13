@@ -230,12 +230,15 @@ function saveIndexedRepos(repos: IndexedRepoEntry[], agentDir: string): void {
   fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
   const filePath = getIndexedReposPath(agentDir);
   const temporaryPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(
-    temporaryPath,
-    `${JSON.stringify({ schemaVersion: INDEXED_REPOS_SCHEMA_VERSION, repos }, undefined, 2)}\n`,
-    { mode: 0o600 },
-  );
-  fs.renameSync(temporaryPath, filePath);
+  const data = `${JSON.stringify({ schemaVersion: INDEXED_REPOS_SCHEMA_VERSION, repos }, undefined, 2)}\n`;
+  try {
+    fs.writeFileSync(temporaryPath, data, { mode: 0o600 });
+    fs.renameSync(temporaryPath, filePath);
+  } catch (error) {
+    // A failed write (disk full) or rename must not leave its temporary file behind.
+    fs.rmSync(temporaryPath, { force: true });
+    throw error;
+  }
 }
 
 function isIndexedReposData(value: unknown): value is IndexedReposData {
