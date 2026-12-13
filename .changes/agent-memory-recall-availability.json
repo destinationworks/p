@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Allow turns to continue without recalled data when Agent Memory is unavailable or the project scope changes."
+}

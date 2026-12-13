@@ -5,8 +5,6 @@ import { singleAntigravityWorkspace } from "./antigravity-answer.js";
 import { invalidateAntigravityTurn, saveLearning } from "./learning-hook.js";
 import { recallTurn } from "./session-context.js";
 
-const blocked = "Agent Memory could not verify this request. If the project policy changed, open a new chat.";
-
 export function hookResponse(surface, input, recall = recallTurn) {
   const antigravity = surface === "antigravity";
   const p = surface === "p" || surface === "orust";
@@ -27,15 +25,15 @@ export function hookResponse(surface, input, recall = recallTurn) {
         : input.turn_id,
       prompt: antigravity && input.invocationNum > 0 ? "" : input.prompt ?? input.lastUserInput ?? "",
     });
-    if (p) return { ok: true, context };
+    if (p) return { ok: true, context: typeof context === "string" ? context : "" };
     if (antigravity) return context ? { injectSteps: [{ systemMessage: { systemMessage: context } }] } : {};
     return context ? { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context } } : {};
   } catch {
-    if (p) return { ok: false, error: blocked };
-    if (antigravity) {
-      return { terminationBehavior: "terminate", injectSteps: [{ errorMessage: { userMessage: blocked } }] };
-    }
-    return { decision: "block", reason: blocked };
+    // Fail-open by design: Agent Memory is best-effort context, isolation is
+    // enforced server-side at the gateway. A recall failure must never block,
+    // terminate, or error the agent turn on any harness.
+    if (p) return { ok: true, context: "" };
+    return {};
   }
 }
 
@@ -46,7 +44,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     const request = JSON.parse(await readStream(process.stdin, 1024 * 1024));
     process.stdout.write(JSON.stringify(hookResponse(surface, request)) + "\n");
   } catch {
-    process.stderr.write(blocked + "\n");
-    process.exitCode = 2;
+    // Never signal a blocking exit code to the harness; emit a no-op response.
+    process.stdout.write("{}\n");
   }
 }

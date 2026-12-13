@@ -74,8 +74,6 @@ def add_hook(config, surface, timeout, completion=False):
     if any(handler.get("command") == command for group in rules for handler in group.get("hooks", [])):
         return
     handler = {"type": "command", "command": command, "timeout": timeout}
-    if surface == "claude":
-        handler["onFailure"] = "block"
     rules.append({"hooks": [handler]})
 
 

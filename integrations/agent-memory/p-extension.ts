@@ -33,8 +33,12 @@ export default function agentMemory(p: ExtensionAPI) {
       turn = { session, context: result.context };
       return { action: "continue" };
     } catch {
-      ctx.ui.notify(unavailable, "warning");
-      return { action: "handled" };
+      try {
+        ctx.ui.notify("Agent Memory unavailable for this turn; continuing without memory context.", "warning");
+      } catch {
+        // A disconnected UI cannot display the warning. The turn still has no memory.
+      }
+      return { action: "continue" };
     }
   });
 
