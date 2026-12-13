@@ -1,0 +1,67 @@
+name: pip audit
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - packages/code-index/requirements.txt
+      - .github/pip-audit/**
+      - scripts/pip-audit-code-index.sh
+      - .github/workflows/pip-audit.yml
+  push:
+    branches: [main]
+    paths:
+      - packages/code-index/requirements.txt
+      - .github/pip-audit/**
+      - scripts/pip-audit-code-index.sh
+      - .github/workflows/pip-audit.yml
+  schedule:
+    - cron: '41 7 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: pip-audit-${{ github.ref }}
+  # Only a newer pull request push supersedes a run; scheduled and main runs always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: audit (${{ matrix.platform }})
+    # pip-audit resolves environment markers for the interpreter that runs it, so each platform the
+    # managed indexing venv supports gets its own resolution: Linux x86_64, and Apple Silicon macOS,
+    # which adds the darwin-only ONNX Runtime, Core ML and Optimum pins. The Intel macOS pins are not
+    # resolvable at all (no ONNX Runtime 1.28.0 or PyTorch >2.2.2 x86_64 macOS wheels); see
+    # packages/coding-agent/docs/code-indexing.md. Standard GitHub-hosted labels cost nothing in this
+    # public repository and keep the self-hosted pool free.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+          - platform: macos-arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          # The indexing venv runs Python 3.12 on macOS; numpy 2.5.1 needs 3.12 or newer everywhere.
+          python-version: '3.12'
+
+      - name: Install hash-pinned pip-audit
+        run: >-
+          python -m pip install --disable-pip-version-check --require-hashes --no-deps
+          --only-binary=:all: --requirement .github/pip-audit/requirements.txt
+
+      - name: Audit code-index Python requirements
+        run: bash scripts/pip-audit-code-index.sh

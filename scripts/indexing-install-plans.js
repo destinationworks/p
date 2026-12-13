@@ -164,7 +164,7 @@ export function selectTorchInstallPlan(options = {}) {
 	};
 	return {
 		backend,
-		version: platform === "darwin" && architecture === "x64" ? "2.2.2" : "2.12.1",
+		version: platform === "darwin" && architecture === "x64" ? "2.2.2" : "2.13.0",
 		indexUrl: indexUrls[backend],
 	};
 }

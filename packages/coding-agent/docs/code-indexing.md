@@ -49,7 +49,7 @@ The background daemon (`indexing-service-daemon.js`) manages the lifecycle of th
 
 The service installer currently supports:
 
-- macOS arm64 and x64 through launchd;
+- macOS arm64 and x64 through launchd, although the pinned Python dependencies do not currently install on Intel macOS (see [Python dependency security](#python-dependency-security));
 - Linux arm64 and x64 through a systemd user service;
 - Python 3.10 or newer, except Intel macOS, which requires Python 3.10–3.12.
 
@@ -356,6 +356,13 @@ to the vectors stored by the Apple MPS backend (median 0.9998), so no reindex
 is needed. A different model, dimension or pooling needs a new index.
 
 Remote Qdrant or embedding URLs are rejected unless `remoteBackendsAllowed` is explicitly enabled. Managed local Qdrant accepts plain HTTP on `127.0.0.1` (or canonicalized `localhost`), defaults a missing port to `6333`, and owns only that local process and storage. HTTPS loopback, IPv6 loopback, and remote endpoints are connected as externally managed services and are never spawned, stopped, or orphan-cleaned by p. Qdrant URLs with credentials, wildcard hosts, paths, queries, fragments, or non-HTTP(S) schemes are rejected.
+
+## Python dependency security
+
+`packages/code-index/requirements.txt` pins the managed Python environment. The `pip audit` workflow runs a hash-pinned `pip-audit` against it on Linux x86_64 and Apple Silicon macOS whenever the file changes and once a day, and fails on any advisory not listed with its reason in `.github/pip-audit/accepted-advisories.txt`. Current exceptions:
+
+- **transformers 4.57.6.** Its advisories are fixed only in transformers 5.x, but `optimum-onnx` 0.1.0, the latest release, requires transformers older than 4.58 and fails to import under 5.x. It provides the ONNX Runtime model loader for the macOS CoreML and Ryzen AI embedding paths, so transformers stays on 4.x until those paths no longer use it. The embedding server does not run the affected training, conversion, LightGlue or text-generation code. The two remaining advisories need a malicious model repository, so set `embeddingModel` only to repositories you trust.
+- **Intel macOS.** PyTorch publishes no x86_64 macOS wheel after 2.2.2, which carries critical advisories such as CVE-2025-32434 and cannot use NumPy 2. ONNX Runtime 1.28.0 publishes no x86_64 macOS wheel at all, so the pinned set does not install on Intel Macs, and the audit cannot resolve it there.
 
 ## Troubleshooting
 
