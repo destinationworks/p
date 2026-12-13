@@ -11,9 +11,12 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v5
@@ -29,3 +32,26 @@ jobs:
 
       - name: Verify registry signatures
         run: npm audit signatures --omit=dev
+
+      # Standalone lockfiles (the Pages Wrangler toolchain and the extension examples) are not part of
+      # the root dependency graph. Workspace examples would resolve to the root lockfile in place, so
+      # each lockfile is audited from a copy of its own directory.
+      - name: Audit every standalone npm lockfile
+        run: |
+          set -euo pipefail
+          status=0
+          while IFS= read -r -d '' lockfile; do
+            directory=$(dirname "$lockfile")
+            if [ "$directory" = "." ]; then
+              continue
+            fi
+            copy=$(mktemp -d)
+            cp "$directory/package.json" "$lockfile" "$copy/"
+            echo "::group::npm audit $lockfile"
+            if ! (cd "$copy" && npm audit --package-lock-only --audit-level=moderate); then
+              echo "::error file=$lockfile::npm audit found moderate or higher vulnerabilities"
+              status=1
+            fi
+            echo "::endgroup::"
+          done < <(git ls-files -z -- '*package-lock.json')
+          exit "$status"

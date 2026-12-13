@@ -1,0 +1,22 @@
+# 2026-12-13 — Zod 3 has no patched release for its memory-exhaustion advisory
+
+- **Status:** Resolved
+- **Task/context:** Clear the production `npm audit` findings that kept the daily `npm audit` workflow red. One finding was the high-severity Zod advisory GHSA-mrhx-c7xc-m3w5 (`zod <4.6.6`), reported against `@anthropic-ai/sandbox-runtime`.
+- **Unexpected observation or failure:** `npm audit` said "No fix available". Every `@anthropic-ai/sandbox-runtime` release, through 0.0.83, depends on `zod ^3.x`, and no Zod 3 release is patched. Upgrading the sandbox runtime therefore cannot clear the finding.
+- **Evidence:** `npm view @anthropic-ai/sandbox-runtime@<v> dependencies.zod` returned `^3.24.1` or `^3.25.0` for every sampled release up to 0.0.83. The advisory range is `<4.6.6`. All other Zod consumers in the tree already accept Zod 4: `@mistralai/mistralai` (`^3.25.0 || ^4.0.0`), and the optional peers of `@anthropic-ai/sdk`, `openai`, and `zod-to-json-schema`.
+- **Approaches tried:**
+  - **Attempt:** Upgrade `@anthropic-ai/sandbox-runtime`.
+    - **Outcome:** Did not work.
+    - **Why:** Every release still requires Zod 3.
+  - **Attempt:** Root `overrides.zod = "4.6.7"`, plus the same override in the standalone `examples/extensions/sandbox` package so its own lockfile also resolves Zod 4.
+    - **Outcome:** Worked.
+    - **Why:** sandbox-runtime 0.0.26 uses only APIs that Zod 4 keeps: `z.object`, `z.array`, `z.string().refine(fn, { message })`, `z.string().min(1, msg)`, `z.number().int().min().max()`, `z.record(key, value)`, `.describe`, `.optional` and `safeParse(...).error.issues`. The Mistral SDK imports `zod/v4`, and `zod-to-json-schema` imports `zod/v3`; Zod 4.6.7 ships both subpaths.
+- **Root cause:** The advisory covers the whole Zod 3 line, and an upstream dependency still pins that line.
+- **Resolution:** Zod is overridden to 4.6.7 at the root and in the sandbox example. No repository source imports Zod directly.
+- **Verification:**
+  - A runtime smoke confirmed `SandboxRuntimeConfigSchema.safeParse` still accepts a valid configuration and rejects bad domain patterns, empty paths and out-of-range depths with field-level issues.
+  - `new Mistral(...)` and `zodToJsonSchema(z.object(...))` work.
+  - `npm audit --omit=dev` reports 0 vulnerabilities, both at the root and for the example's own lockfile.
+- **Prevention/follow-up:** Remove the override once `@anthropic-ai/sandbox-runtime` accepts Zod 4. Re-run the sandbox config smoke whenever the override or the runtime changes.
+- **Reusable learning:** When an advisory has "no fix available" because a dependency pins a vulnerable major, check what the dependency actually calls before forcing a new major through `overrides`. Verify the calls against the new major with a runtime smoke. Also audit standalone example lockfiles separately: the root `npm audit` workflow never reads them.
+- **References:** `package.json` `overrides`, `packages/coding-agent/examples/extensions/sandbox/package.json`, GHSA-mrhx-c7xc-m3w5.

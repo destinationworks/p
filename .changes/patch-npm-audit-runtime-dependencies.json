@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Update bundled runtime dependencies to patched releases (cross-spawn 7.1.2, undici 8.14.1, glob 14.0.9, minimatch 11.0.12, zod 4.6.7, protobufjs 7.6.6, ws 8.23.2, and the AWS SDK XML builder without fast-xml-parser) so the production npm audit is clean again."
+}

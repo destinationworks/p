@@ -52,5 +52,5 @@ jobs:
           # Lets the action record a GitHub Deployment so the live URL stays visible under Environments.
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
           workingDirectory: .github/pages-deploy
-          wranglerVersion: "4.135.0"
+          wranglerVersion: "4.173.1"
           command: pages deploy ../../packages/site/dist --project-name=p-agent --branch=${{ github.ref_name }} --commit-hash=${{ github.sha }}

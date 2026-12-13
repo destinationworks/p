@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["agent", "ai"],
+  "type": "None",
+  "reason": "Update the development-only Vitest toolchain pins to 4.1.12 to remove the @vitest/mocker code-injection advisories without changing published runtime behavior."
+}

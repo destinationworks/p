@@ -285,7 +285,7 @@
   },
   "packages/coding-agent/examples/extensions/sandbox/index.ts": {
     "classes": 0,
-    "lines": 321
+    "lines": 317
   },
   "packages/coding-agent/examples/extensions/snake.ts": {
     "classes": 1,

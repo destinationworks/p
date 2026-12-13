@@ -44,12 +44,19 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { SandboxManager, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
+import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import type { ExtensionAPI } from "@dst0/p";
 import { type BashOperations, createBashTool, getAgentDir } from "@dst0/p";
 
-interface SandboxConfig extends SandboxRuntimeConfig {
+// The config fields this extension reads, declared locally: sandbox-runtime derives its exported config
+// types with `z.infer` from Zod 3 schemas, and they do not resolve under the repository's Zod 4 override
+// (GHSA-mrhx-c7xc-m3w5).
+interface SandboxConfig {
   enabled?: boolean;
+  network: { allowedDomains: string[]; deniedDomains: string[] };
+  filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
+  ignoreViolations?: Record<string, string[]>;
+  enableWeakerNestedSandbox?: boolean;
 }
 
 const DEFAULT_CONFIG: SandboxConfig = {
@@ -113,17 +120,11 @@ function deepMerge(base: SandboxConfig, overrides: Partial<SandboxConfig>): Sand
     result.filesystem = { ...base.filesystem, ...overrides.filesystem };
   }
 
-  const extOverrides = overrides as {
-    ignoreViolations?: Record<string, string[]>;
-    enableWeakerNestedSandbox?: boolean;
-  };
-  const extResult = result as { ignoreViolations?: Record<string, string[]>; enableWeakerNestedSandbox?: boolean };
-
-  if (extOverrides.ignoreViolations) {
-    extResult.ignoreViolations = extOverrides.ignoreViolations;
+  if (overrides.ignoreViolations) {
+    result.ignoreViolations = overrides.ignoreViolations;
   }
-  if (extOverrides.enableWeakerNestedSandbox !== undefined) {
-    extResult.enableWeakerNestedSandbox = extOverrides.enableWeakerNestedSandbox;
+  if (overrides.enableWeakerNestedSandbox !== undefined) {
+    result.enableWeakerNestedSandbox = overrides.enableWeakerNestedSandbox;
   }
 
   return result;
@@ -256,16 +257,11 @@ export default function (p: ExtensionAPI) {
     }
 
     try {
-      const configExt = config as unknown as {
-        ignoreViolations?: Record<string, string[]>;
-        enableWeakerNestedSandbox?: boolean;
-      };
-
       await SandboxManager.initialize({
         network: config.network,
         filesystem: config.filesystem,
-        ignoreViolations: configExt.ignoreViolations,
-        enableWeakerNestedSandbox: configExt.enableWeakerNestedSandbox,
+        ignoreViolations: config.ignoreViolations,
+        enableWeakerNestedSandbox: config.enableWeakerNestedSandbox,
       });
 
       sandboxEnabled = true;
