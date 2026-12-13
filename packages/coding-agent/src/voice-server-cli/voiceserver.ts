@@ -1,15 +1,25 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import process from "node:process";
 import { VERSION } from "../config.ts";
 import { RpcClient } from "../modes/rpc/rpc-client.ts";
 import { extractFinalError, extractFinalText, resolveCliPath, sendJson, sendText } from "./cli-setup.ts";
-import { VOICE_PAGE_HTML } from "./constants.ts";
+import { renderVoicePage } from "./constants.ts";
+import { VoiceRequestGuard } from "./request-guard.ts";
 import { openBrowser, parsePromptBody, readJson, writeSse } from "./server-io.ts";
 import type { SseClient, VoiceServerOptions } from "./types.ts";
+
+/** The page holds the API token: never frame it, cache it or leak its URL through a referrer. */
+const PAGE_HEADERS = {
+  "cache-control": "no-store",
+  "content-security-policy": "frame-ancestors 'none'",
+  "referrer-policy": "no-referrer",
+  "x-frame-options": "DENY",
+};
 
 export class VoiceServer {
   private readonly options: VoiceServerOptions;
   private readonly client: RpcClient;
+  private readonly guard: VoiceRequestGuard;
   private readonly sseClients = new Map<number, SseClient>();
   private nextSseClientId = 1;
   private startPromise: Promise<void> | undefined;
@@ -18,6 +28,7 @@ export class VoiceServer {
 
   constructor(options: VoiceServerOptions) {
     this.options = options;
+    this.guard = new VoiceRequestGuard(options.host);
     this.client = new RpcClient({
       cliPath: resolveCliPath(),
       cwd: options.cwd,
@@ -33,7 +44,7 @@ export class VoiceServer {
     });
   }
 
-  async start(): Promise<void> {
+  async start(): Promise<Server> {
     const server = createServer((request, response) => {
       void this.handleRequest(request, response);
     });
@@ -52,7 +63,7 @@ export class VoiceServer {
 
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : this.options.port;
-    const url = `http://${this.options.host}:${port}/`;
+    const url = this.guard.pageUrl(port);
     process.stdout.write(`P voice server listening at ${url}\n`);
     process.stdout.write(`Agent cwd: ${this.options.cwd}\n`);
     if (this.options.agentArgs.length > 0) {
@@ -76,6 +87,7 @@ export class VoiceServer {
     process.once("SIGTERM", () => {
       void shutdown();
     });
+    return server;
   }
 
   private async ensureClient(): Promise<void> {
@@ -128,11 +140,18 @@ export class VoiceServer {
 
   private async handleRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const method = request.method ?? "GET";
-    const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
+    // Routing needs only the path; a fixed base keeps a malformed Host header from throwing here.
+    const url = new URL(request.url ?? "/", "http://localhost");
 
     try {
+      if (!this.guard.admits(request, url)) {
+        request.resume();
+        sendJson(response, 403, { error: "Forbidden" });
+        return;
+      }
+
       if (method === "GET" && url.pathname === "/") {
-        sendText(response, 200, "text/html; charset=utf-8", VOICE_PAGE_HTML);
+        sendText(response, 200, "text/html; charset=utf-8", renderVoicePage(this.guard.token), PAGE_HEADERS);
         return;
       }
 

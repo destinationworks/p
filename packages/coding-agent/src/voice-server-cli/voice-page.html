@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="p-voice-token" content="__P_VOICE_TOKEN__" />
   <title>P Voice</title>
   <style>
     :root {
@@ -320,6 +321,7 @@
   </div>
 
   <script>
+    const voiceToken = document.querySelector('meta[name="p-voice-token"]').content;
     const statusDot = document.getElementById("statusDot");
     const statusText = document.getElementById("statusText");
     const transcript = document.getElementById("transcript");
@@ -497,7 +499,7 @@
     async function postJson(path, body) {
       const response = await fetch(path, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-p-voice-token": voiceToken },
         body: JSON.stringify(body || {}),
       });
       const json = await response.json().catch(() => ({}));
@@ -610,7 +612,7 @@
 
     setupSpeechRecognition();
 
-    const eventsSource = new EventSource("/events");
+    const eventsSource = new EventSource(`/events?token=${encodeURIComponent(voiceToken)}`);
     eventsSource.addEventListener("status", (message) => {
       const data = JSON.parse(message.data);
       if (data.status === "agent_error") {
@@ -632,7 +634,7 @@
       setStatus("Disconnected", "error");
     };
 
-    fetch("/api/state")
+    fetch("/api/state", { headers: { "x-p-voice-token": voiceToken } })
       .then((response) => response.json())
       .then(() => setStatus("Ready", "ready"))
       .catch((error) => {

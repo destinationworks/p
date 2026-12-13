@@ -567,7 +567,7 @@ p-voice --open -- --approve --model anthropic/claude-sonnet-4-5
 p-voice --cwd ~/dev/my-project -- --continue
 ```
 
-The server binds to `127.0.0.1` by default and has no authentication. Keep it local unless you add your own network access control.
+The server binds to `127.0.0.1` by default. It answers only requests whose `Host` names the bound address and whose `Origin`, when present, matches it. Its API and event stream also require a random per-launch token that only the served page carries, so other web pages open in the browser cannot send prompts to the agent. Bound to another address with `--host`, the page itself needs the token too, and the printed URL carries it: anyone given that URL can use the agent, so share it only with yourself. A forwarded port (for example `ssh -L 9000:localhost:8787`) must use the same port number, because the `Host` header has to match the bound port.
 
 ### RPC Mode
 

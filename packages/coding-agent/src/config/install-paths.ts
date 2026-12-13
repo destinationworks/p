@@ -12,7 +12,7 @@ import {
   LEGACY_ENV_SESSION_DIR,
 } from "./constants.ts";
 import { getGlobalPackageRoots, getPathComparisonCandidates, getSelfUpdateCommandForMethod } from "./package-roots.ts";
-import { detectInstallMethod, findGitRoot, getPackageDir } from "./self-update.ts";
+import { detectInstallMethod, findGitRoot, getPackageDir, quoteShellWord } from "./self-update.ts";
 import type { InstallMethod, PackageJson, SelfUpdateCommand } from "./types.ts";
 
 export function getEntrypointPackageDir(): string | undefined {
@@ -105,7 +105,7 @@ export function getSelfUpdateUnavailableInstruction(packageName: string, npmComm
     return `Download from: https://github.com/dst0/p/releases/latest`;
   }
   if (method === "source-checkout") {
-    return `Run: cd ${findGitRoot(getPackageDir())} && git pull && npm run build`;
+    return `Run: cd ${quoteShellWord(findGitRoot(getPackageDir())!)} && git pull && npm run build`;
   }
   const command = getSelfUpdateCommandForMethod(method, packageName, npmCommand);
   if (command) {
