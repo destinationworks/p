@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getModel } from "@dst0/p-ai";
@@ -26,7 +26,7 @@ describe("task verification custom tool effects", () => {
   let agentDir: string;
 
   beforeEach(() => {
-    cwd = join(tmpdir(), `p-tool-effects-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    cwd = mkdtempSync(join(tmpdir(), "p-tool-effects-"));
     agentDir = join(cwd, "agent");
     mkdirSync(agentDir, { recursive: true });
     writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ taskVerification: { mode: "strict" } }));

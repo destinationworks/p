@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent, type AgentMessage } from "@dst0/p-agent-core";
@@ -371,8 +371,7 @@ describe.skipIf(!RUN_REAL_SESSION_STATE)("AgentSession real LLM structured sessi
   let events: AgentSessionEvent[];
 
   beforeEach(() => {
-    tempDir = join(tmpdir(), `pi-real-state-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    mkdirSync(tempDir, { recursive: true });
+    tempDir = mkdtempSync(join(tmpdir(), "pi-real-state-"));
     prompts = [];
     events = [];
   });

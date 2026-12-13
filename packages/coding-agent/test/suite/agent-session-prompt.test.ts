@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentMessage, AgentTool } from "@dst0/p-agent-core";
@@ -930,8 +930,7 @@ describe("AgentSession prompt characterization", () => {
   });
 
   it("expands skill commands before sending the prompt", async () => {
-    const tempDir = join(tmpdir(), `pi-skill-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    mkdirSync(tempDir, { recursive: true });
+    const tempDir = mkdtempSync(join(tmpdir(), "pi-skill-"));
     tempDirs.push(tempDir);
     const skillPath = join(tempDir, "test-skill.md");
     writeFileSync(skillPath, "# Test Skill\n\nUse the skill body.");

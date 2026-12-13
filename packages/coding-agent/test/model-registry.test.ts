@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AnthropicMessagesCompat, Api, Context, Model, OpenAICompletionsCompat } from "@dst0/p-ai";
@@ -14,8 +14,7 @@ describe("ModelRegistry", () => {
   let authStorage: AuthStorage;
 
   beforeEach(() => {
-    tempDir = join(tmpdir(), `pi-test-model-registry-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    mkdirSync(tempDir, { recursive: true });
+    tempDir = mkdtempSync(join(tmpdir(), "pi-test-model-registry-"));
     modelsJsonPath = join(tempDir, "models.json");
     authStorage = AuthStorage.create(join(tempDir, "auth.json"));
   });

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent, type AgentMessage } from "@dst0/p-agent-core";
@@ -118,8 +118,7 @@ describe.skipIf(!RUN_REAL_MINI_PC_MULTI_46)("AgentSession real mini-pc/multi-46 
   let events: AgentSessionEvent[];
 
   beforeEach(() => {
-    tempDir = join(tmpdir(), `pi-mini-pc-compaction-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    mkdirSync(tempDir, { recursive: true });
+    tempDir = mkdtempSync(join(tmpdir(), "pi-mini-pc-compaction-"));
     events = [];
   });
 

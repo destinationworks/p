@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -11,8 +11,7 @@ describe("ModelRegistry dynamic provider defaults", () => {
   let authStorage: AuthStorage;
 
   beforeEach(() => {
-    tempDir = join(tmpdir(), `pi-test-model-registry-defaults-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    mkdirSync(tempDir, { recursive: true });
+    tempDir = mkdtempSync(join(tmpdir(), "pi-test-model-registry-defaults-"));
     modelsJsonPath = join(tempDir, "models.json");
     authStorage = AuthStorage.create(join(tempDir, "auth.json"));
   });

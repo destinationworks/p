@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getModel } from "@dst0/p-ai";
@@ -20,7 +20,7 @@ describe("task verification session wiring", () => {
   let agentDir: string;
 
   beforeEach(() => {
-    tempDir = join(tmpdir(), `p-task-verification-session-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    tempDir = mkdtempSync(join(tmpdir(), "p-task-verification-session-"));
     agentDir = join(tempDir, "agent");
     mkdirSync(agentDir, { recursive: true });
   });
