@@ -40,12 +40,14 @@ export function callMemory(cwd, operation, args) {
   };
   const prompt = "Synthetic user material";
   const session = "ec33ebf9-0cba-4100-8142-c61503f6c587";
-  const transcript = join(home, ".gemini/antigravity/brain", session, ".system_generated/logs/transcript.jsonl");
+  const transcript = join(home, ".gemini/antigravity-cli/brain", session, ".system_generated/logs/transcript.jsonl");
   mkdirSync(dirname(transcript), { recursive: true });
+  const advertised = join(dirname(transcript), "transcript_full.jsonl");
+  writeFileSync(advertised, "The full transcript is not an input to the learner.");
 
   for (const [i, surface] of ["codex", "antigravity", "orust"].entries()) {
     const agy = surface === "antigravity";
-    const common = agy ? { cwd, conversationId: session, workspacePaths: [cwd], transcriptPath: transcript, lastUserInput: prompt }
+    const common = agy ? { cwd, conversationId: session, workspacePaths: [cwd], transcriptPath: advertised, lastUserInput: prompt }
       : { cwd, session_id: session, turn_id: "fixture-turn" };
     const pre = agy ? { ...common, hookEventName: "PreInvocation", invocationNum: 0 }
       : { ...common, hook_event_name: "UserPromptSubmit", prompt };
@@ -55,7 +57,8 @@ export function callMemory(cwd, operation, args) {
     function finish(content, changes = {}) {
       if (agy) {
         const steps = [
-          { type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content: prompt },
+          { type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE",
+            content: "<USER_REQUEST>\n" + prompt + "\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nfixture\n</ADDITIONAL_METADATA>" },
           { type: "PLANNER_RESPONSE", source: "MODEL", status: "DONE", content },
         ];
         writeFileSync(transcript, steps.map((step) => JSON.stringify(step)).join("\n") + "\n");

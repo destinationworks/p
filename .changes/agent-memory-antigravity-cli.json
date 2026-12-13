@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Recognize Antigravity CLI completion events and verify wrapped requests against the compact transcript before saving a marked fact."
+}
