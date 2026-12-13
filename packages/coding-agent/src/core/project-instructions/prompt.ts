@@ -58,7 +58,7 @@ export function renderProjectInstructions(options: RenderProjectInstructionsOpti
   const sourceBody =
     options.mode === "exact"
       ? options.sources
-          .map((source) => `### Authoritative source: \`${escapeBackticks(source.path)}\`\n\n${source.content}`)
+          .map((source) => `### Authoritative source: ${markdownCodeSpan(source.path)}\n\n${source.content}`)
           .join("\n\n")
       : options.body?.trim()
         ? options.body
@@ -195,7 +195,7 @@ function fallbackBody(rules: ProjectInstructionRuleRecord[]): string {
 
 function fallbackGuidance(cacheDir: string, inputHash: string): string {
   const fallbackPath = getProjectInstructionFallbackPath(cacheDir, inputHash);
-  return `Only when neither logical reader is active, ordinary-read \`${escapeBackticks(fallbackPath)}\` for authoritative source and physical catalog paths; never pass this path to read_rules or read_skills.`;
+  return `Only when neither logical reader is active, ordinary-read ${markdownCodeSpan(fallbackPath)} for authoritative source and physical catalog paths; never pass this path to read_rules or read_skills.`;
 }
 
 function removeGuidance(prompt: string, guidance: string): string {
@@ -210,6 +210,18 @@ function singleLine(value: string, maxChars: number): string {
     .slice(0, maxChars);
 }
 
-function escapeBackticks(value: string): string {
-  return value.replace(/`/g, "\\`");
+/**
+ * Wraps a path in a Markdown code span. Backslashes do not escape inside code spans, so a path holding a backtick
+ * gets a longer backtick fence (and padding when it starts or ends with a backtick or with spaces on both sides).
+ */
+function markdownCodeSpan(value: string): string {
+  let longestRun = 0;
+  let run = 0;
+  for (const char of value) {
+    run = char === "`" ? run + 1 : 0;
+    longestRun = Math.max(longestRun, run);
+  }
+  const fence = "`".repeat(longestRun + 1);
+  const padded = /^`|`$/.test(value) || (value.startsWith(" ") && value.endsWith(" ") && value.trim() !== "");
+  return padded ? `${fence} ${value} ${fence}` : `${fence}${value}${fence}`;
 }

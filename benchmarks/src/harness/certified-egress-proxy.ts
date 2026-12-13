@@ -173,7 +173,7 @@ export class CertifiedEgressProxy {
         cell.requestModels.push(model);
         cell.requestHashes.push(createHash("sha256").update(body).digest("hex"));
       }
-      await this.sendUpstream(target, body, request, reply, cell, completion);
+      await this.sendUpstream(completion ? "chat/completions" : "models", body, request, reply, cell, completion);
     } finally {
       cell.pending -= 1;
       if (body) this.bufferedRequestBytes -= body.length;
@@ -208,14 +208,15 @@ export class CertifiedEgressProxy {
     }
   }
   private async sendUpstream(
-    target: string,
+    endpoint: "chat/completions" | "models",
     body: Buffer,
     incoming: IncomingMessage,
     outgoing: ServerResponse,
     cell: ActiveCell,
     completion: boolean,
   ): Promise<void> {
-    const url = new URL(target, this.upstream);
+    const url = new URL(this.upstream); // Resolving a "//host/v1" path against upstream would switch origin.
+    url.pathname = `${this.upstream.pathname.replace(/\/$/u, "")}/${endpoint}`;
     const headers: Record<string, string | string[]> = {};
     for (const [key, value] of Object.entries(incoming.headers)) {
       if (value !== undefined && policy.forwardRequestHeaders.has(key)) headers[key] = value;
@@ -267,8 +268,7 @@ export class CertifiedEgressProxy {
         },
       );
       this.upstreamRequests.add(upstreamRequest);
-      let terminated: Promise<void>;
-      terminated = new Promise<void>((resolve) => {
+      const terminated: Promise<void> = new Promise<void>((resolve) => {
         upstreamRequest.once("close", () => {
           this.upstreamRequests.delete(upstreamRequest);
           this.upstreamTerminations.delete(terminated);

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["ai", "coding-agent"],
+  "type": "Fixed",
+  "summary": "Detect OpenAI-compatible providers by base URL host instead of substrings, fence project-instruction source paths that contain backticks with valid Markdown, and keep the certified benchmark proxy on its configured origin."
+}

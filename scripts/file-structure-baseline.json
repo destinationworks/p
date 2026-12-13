@@ -613,7 +613,7 @@
   },
   "packages/coding-agent/test/test-harness.ts": {
     "classes": 0,
-    "lines": 451
+    "lines": 449
   },
   "packages/coding-agent/test/tool-execution-component.test.ts": {
     "classes": 0,
