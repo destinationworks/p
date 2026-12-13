@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Filter common personal data, credential terms and grouped numbers before automatic memory writes in the hook and gateway."
+}

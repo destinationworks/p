@@ -160,6 +160,11 @@ test("automatic learning requires the current generation and writes into its own
     { content, project: A, generation },
     { content, project: X, generation: "8".repeat(64) },
     { content: "A secret was included in this note.", project: X, generation },
+    { content: "The fixture includes a personal medical appointment.", project: X, generation },
+    { content: "For the build use a refresh_token from the project.", project: X, generation },
+    { content: "Для тестового проекта сохранён номер паспорта.", project: X, generation },
+    { content: "The service sends messages to 555.010.1234.", project: X, generation },
+    { content: "The deployment reference is 555,010,1234.", project: X, generation },
   ]) {
     await assert.rejects(operate({ ...options, args }), /scope or content/u);
   }

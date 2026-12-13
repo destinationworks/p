@@ -27,6 +27,8 @@ Antigravity App, CLI and IDE have separate [conversation directories](https://an
 
 The same gateway verifies that the project and policy generation still match the turn. The local helper claims each exact project and note once before applying the change. It does not retry after an unconfirmed write. Saved notes follow the project visibility policy. The marker line can appear in the agent's reply. Models may omit it, and content checks reject some valid facts. No extra model call runs.
 
+Propose only generic technical facts for automatic learning. The local helper and gateway both reject common personal and credential terms, long identifiers and grouped numbers. These filters cannot identify every sensitive sentence. Keep confidential material out of marked lines. When a write is uncertain, check for the fact with a scoped search before considering an explicit save. The same note stays suppressed on this machine even if the original call failed locally.
+
 Update the gateway files `gateway.js`, `memory-service.js`, and `learning-content.js` together under the existing policy lock. Install the local runtime before registering Codex and Antigravity's `Stop` hooks. To add only these registrations to existing profiles, run `install-local.py codex-stop` and `install-local.py antigravity-stop`. Review and trust the new Codex definition through `/hooks`. Orust requires a build with the completion callback.
 
 The old P extension's automatic transcript snippets and unstructured observations are outside this policy path. The gateway searches durable memories. It never returns backend administration metadata or unrestricted observations. Lexical ranking takes place after policy filtering, before a result limit is applied.
