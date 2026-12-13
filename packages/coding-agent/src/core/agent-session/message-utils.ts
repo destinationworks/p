@@ -9,15 +9,32 @@ import type { ParsedSkillBlock } from "./session-types.ts";
 
 export { isInternalAgentMessage } from "../messages.ts";
 
+const SKILL_BLOCK_HEADER = /^<skill name="([^"]+)" location="([^"]+)">\n/;
+const SKILL_BLOCK_CLOSE = "\n</skill>";
+
+/**
+ * Parses `<skill name location>\n<content>\n</skill>[\n\n<user message>]`. The body ends at the first
+ * closing tag followed by end of text or by a blank line and a message, the same result as the former
+ * single regex whose overlapping `[\s\S]*?` and `[\s\S]+` groups CodeQL reported as a backtracking risk.
+ */
 export function parseSkillBlock(text: string): ParsedSkillBlock | null {
-  const match = text.match(/^<skill name="([^"]+)" location="([^"]+)">\n([\s\S]*?)\n<\/skill>(?:\n\n([\s\S]+))?$/);
-  if (!match) return null;
-  return {
-    name: match[1],
-    location: match[2],
-    content: match[3],
-    userMessage: match[4]?.trim() || undefined,
-  };
+  const header = SKILL_BLOCK_HEADER.exec(text);
+  if (!header) return null;
+  const contentStart = header[0].length;
+  for (let close = text.indexOf(SKILL_BLOCK_CLOSE, contentStart); close !== -1; ) {
+    const afterClose = close + SKILL_BLOCK_CLOSE.length;
+    const endsText = afterClose === text.length;
+    if (endsText || (text.startsWith("\n\n", afterClose) && afterClose + 2 < text.length)) {
+      return {
+        name: header[1],
+        location: header[2],
+        content: text.slice(contentStart, close),
+        userMessage: endsText ? undefined : text.slice(afterClose + 2).trim() || undefined,
+      };
+    }
+    close = text.indexOf(SKILL_BLOCK_CLOSE, close + 1);
+  }
+  return null;
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

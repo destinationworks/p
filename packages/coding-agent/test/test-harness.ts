@@ -7,7 +7,7 @@
  * - Event capture for assertions
  */
 
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentTool, CompletionMode } from "@dst0/p-agent-core";
@@ -358,9 +358,7 @@ export interface Harness {
 }
 
 function createTempDir(): string {
-  const tempDir = join(tmpdir(), `pi-harness-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  mkdirSync(tempDir, { recursive: true });
-  return tempDir;
+  return mkdtempSync(join(tmpdir(), "pi-harness-"));
 }
 
 function createHarnessWithResourceLoader(

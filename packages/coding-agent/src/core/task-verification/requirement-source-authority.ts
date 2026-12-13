@@ -7,8 +7,11 @@ interface RequirementSourceCandidateIdentity {
 
 const SOURCE_CUE_BEFORE_PATTERN =
   /(?:according\s+to|\bper\b|specified\s+by|defined\s+in|described\s+in|documented\s+in|(?:requirements?|specification|acceptance\s+criteria|contract)\s+(?:in|from)|(?:read|review|follow|use|reference|consult|treat)\s+(?:the\s+)?)\s*$/iu;
+// The source list is separators and file names, each name ending at a separator: `(?:\s+|,\s*|<name>)*`
+// accepted the same text but backtracked exponentially over runs of spaces or of `.md` segments. The cue's
+// trailing `\s+` still overlaps the separators, which costs at most quadratic time over the 120-character context.
 const SOURCE_LIST_CUE_BEFORE_PATTERN =
-  /(?:according\s+to|\bper\b|specified\s+by|defined\s+in|described\s+in|documented\s+in|(?:requirements?|specifications?|acceptance\s+criteria|contracts?)\s+(?:in|from)|(?:read|review|follow|use|reference|consult)\s+(?:the\s+)?)(?:\s+|,\s*|[^,\s]+\.(?:adoc|md|mdx|rst|txt))*$/iu;
+  /(?:according\s+to|\bper\b|specified\s+by|defined\s+in|described\s+in|documented\s+in|(?:requirements?|specifications?|acceptance\s+criteria|contracts?)\s+(?:in|from)|(?:read|review|follow|use|reference|consult)\s+(?:the\s+)?)(?:[\s,]*[^,\s]+\.(?:adoc|md|mdx|rst|txt)(?![^,\s]))*[\s,]*$/iu;
 const SOURCE_CUE_AFTER_PATTERN =
   /^\s*(?:(?:contains?|defines?|describes?|documents?|specifies?|lists?)\b|as\s+(?:an?\s+|the\s+)?(?:authoritative\s+)?(?:requirement\s+source|specification|requirements?)\b|is\s+(?:an?\s+|the\s+)?(?:authoritative\s+)?(?:requirement\s+source|specification|requirements?)\b)/iu;
 const EXPLICIT_REAUTHORIZATION_BEFORE_PATTERN =

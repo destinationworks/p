@@ -1,3 +1,5 @@
+import { trimTrailingSlashes } from "./utils/trailing-slashes.ts";
+
 /** Characters that mean the same in a gitignore entry and a picomatch glob. Anything else is left unpruned. */
 const PRUNABLE_ENTRY = /^[\w./-]+$/;
 
@@ -19,7 +21,7 @@ export function gitignoreDirectoryPrunePatterns(gitignoreContent: string): strin
   const patterns = new Set<string>();
   for (const entry of entries) {
     if (!PRUNABLE_ENTRY.test(entry)) continue;
-    const withoutTrailingSlash = entry.replace(/\/+$/, "");
+    const withoutTrailingSlash = trimTrailingSlashes(entry);
     // A leading or inner slash anchors the entry to the repository root; otherwise it matches at any depth.
     const anchored = withoutTrailingSlash.includes("/");
     const relative = withoutTrailingSlash.replace(/^\/+/, "");

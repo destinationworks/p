@@ -237,9 +237,10 @@ export function extractPlanItems(markdown: string, sourceEntryIds: string[]): Pl
   const seen = new Set<string>();
   for (const rawLine of section.split("\n")) {
     const line = rawLine.trim();
-    const checkboxMatch = line.match(/^-\s+\[([ .vx!-])\]\s+(.+)$/i);
-    const numberedMatch = line.match(/^\d+[.)]\s+(.+)$/);
-    const bulletMatch = line.match(/^-\s+(.+)$/);
+    // `\S` after the separator keeps these linear: `\s+(.+)$` backtracked quadratically when `.` hit a line terminator.
+    const checkboxMatch = line.match(/^-\s+\[([ .vx!-])\]\s+(\S.*)$/i);
+    const numberedMatch = line.match(/^\d+[.)]\s+(\S.*)$/);
+    const bulletMatch = line.match(/^-\s+(\S.*)$/);
     const text = (checkboxMatch?.[2] ?? numberedMatch?.[1] ?? bulletMatch?.[1] ?? "").trim();
     if (!text) continue;
     if (text === "(none)") continue;

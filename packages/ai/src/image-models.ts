@@ -1,5 +1,6 @@
 import { IMAGE_MODELS } from "./image-models.generated.ts";
 import type { ImagesApi, ImagesModel, KnownImagesProvider } from "./types.ts";
+import { trimTrailingSlashes } from "./utils/trailing-slashes.ts";
 
 const DEFAULT_LLM_ORCHESTRATOR_BASE_URL = "http://127.0.0.1:11450/v1";
 
@@ -35,7 +36,7 @@ export function resolveLlmOrchestratorImageBaseUrl(
 ): string {
   const configured = environment.LLM_ORC_URL ?? environment.P_LLM_ORC_URL ?? environment.LLM_ORCHESTRATOR_URL;
   if (!configured) return DEFAULT_LLM_ORCHESTRATOR_BASE_URL;
-  const withoutTrailingSlash = configured.replace(/\/+$/, "");
+  const withoutTrailingSlash = trimTrailingSlashes(configured);
   return withoutTrailingSlash.endsWith("/v1") ? withoutTrailingSlash : `${withoutTrailingSlash}/v1`;
 }
 

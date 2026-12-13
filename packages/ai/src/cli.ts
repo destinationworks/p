@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
 import { createInterface } from "node:readline";
-import { existsSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { getOAuthProvider, getOAuthProviders } from "./utils/oauth/index.ts";
 import type { OAuthCredentials, OAuthProviderId } from "./utils/oauth/types.ts";
+import { AUTH_FILE, saveAuth } from "./utils/private-auth-file.ts";
 
-const AUTH_FILE = "auth.json";
 const PROVIDERS = getOAuthProviders();
 
 function prompt(rl: ReturnType<typeof createInterface>, question: string): Promise<string> {
@@ -19,10 +19,6 @@ function loadAuth(): Record<string, { type: "oauth" } & OAuthCredentials> {
   } catch {
     return {};
   }
-}
-
-function saveAuth(auth: Record<string, { type: "oauth" } & OAuthCredentials>): void {
-  writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2), "utf-8");
 }
 
 async function login(providerId: OAuthProviderId): Promise<void> {

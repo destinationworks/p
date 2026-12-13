@@ -14,6 +14,11 @@ export function makeSelfUpdateCommand(command: string, args: string[], pinnedVer
   };
 }
 
+/** Quotes `value` as one POSIX shell word for commands shown to the user. */
+export function quoteShellWord(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 export function getPackageDir(): string {
   // Allow override via environment variable (useful for Nix/Guix where store paths tokenize poorly)
   const envDir = process.env.P_PACKAGE_DIR;

@@ -1,0 +1,32 @@
+# 2026-12-13 — A localhost HTTP UI that drives the agent needs Host, Origin and token checks
+
+- **Status:** Resolved
+- **Task/context:** An independent review of the CodeQL alerts on `destinationworks/p` (alert #34 on `p-voice`, and #35/#36 on self-update) found problems that CodeQL itself did not report.
+- **Unexpected observation or failure:** Two problems:
+  - `p-voice` serves a page on `127.0.0.1:8787` and accepted `POST /api/prompt` from any origin. A web page open in the same browser could send a cross-site "simple" POST (`text/plain` body, no preflight), and `readJson` parsed it. That started the agent and queued the prompt, and with `-- --approve` it meant command execution.
+  - `p update` on a source checkout ran `bash -c "cd ${gitRoot} && git pull && npm run build"`. A checkout path with a space broke the update, and one containing `$(...)` executed it.
+- **Evidence:** Against the original sources:
+  - The cross-site POST returned HTTP 500 because the probe's agent CLI path did not exist. The server had accepted the request and tried to start the agent.
+  - `test/self-update-commands.test.ts` failed with `cd: too many arguments`.
+  - After the fix, the same POST returns 403, and the update runs `git pull` and `npm run build` inside the literal path.
+- **Approaches tried:**
+  - **Attempt:** Treat the CodeQL `shell-command-injection-from-environment` alert on `spawnProcess` as a false positive, because POSIX spawn uses no shell.
+    - **Outcome:** Did not work
+    - **Why:** The sink was a caller that passes `bash -c <interpolated string>`. The alert pointed at the generic spawn helper, so the real string was easy to miss.
+  - **Attempt:** Require `content-type: application/json` only.
+    - **Outcome:** Partial
+    - **Why:** That blocks simple cross-site POSTs, but a DNS-rebinding page is same-origin and can still send it. Checking the Host header against the bound address stops rebinding, and a per-launch token also protects wildcard binds.
+- **Root cause:** A loopback bind was treated as authentication, and a shell script was built by string interpolation.
+- **Resolution:**
+  - `VoiceRequestGuard` admits a request only when its Host names the bound address and its Origin, if present, matches that Host. API and event requests must also carry the random token embedded in the served page (the event stream takes it as a query parameter).
+  - Off loopback the page itself requires the token from the printed URL: a wildcard bind cannot check Host, so the token in the page would otherwise reach a DNS-rebound page.
+  - The page forbids framing (`X-Frame-Options`, `frame-ancestors`).
+  - Self-update passes the checkout path to `bash -c 'cd -- "$1" && …' bash <path>`, and the displayed command quotes the path.
+  - `p-ai login` opens `auth.json` with mode 0600 and fchmods the descriptor before writing, so an existing world-readable file is never filled with new credentials.
+- **Verification:** `test/voice-server-request-guard.test.ts` covers the guard rules and a real server that rejects a cross-site prompt and a rebound Host without starting the agent. `test/self-update-commands.test.ts` runs the update with fake `git`/`npm` inside a path that contains spaces, quotes and `$(touch pwned)`. `packages/ai/test/private-auth-file.test.ts` covers the file mode.
+- **Prevention/follow-up:** None outstanding.
+- **Reusable learning:**
+  - A local HTTP endpoint that acts on the user's behalf must check Host (against DNS rebinding) and Origin, and require a secret that only its own page holds. A loopback bind alone is not access control.
+  - Never interpolate paths into `bash -c`: pass them as positional parameters after the script.
+  - When a CodeQL alert points at a generic helper, trace every caller's arguments before calling it a false positive.
+- **References:** `packages/coding-agent/src/voice-server-cli/request-guard.ts`, `packages/coding-agent/src/config/package-roots.ts`, `packages/ai/src/utils/private-auth-file.ts`.

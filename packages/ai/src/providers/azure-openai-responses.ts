@@ -13,6 +13,7 @@ import type {
 import { extractErrorDetails } from "../utils/error-details.ts";
 import { AssistantMessageEventStream } from "../utils/event-stream.ts";
 import { headersToRecord } from "../utils/headers.ts";
+import { trimTrailingSlashes } from "../utils/trailing-slashes.ts";
 import { clampOpenAIPromptCacheKey } from "./openai-prompt-cache.ts";
 import {
   buildResponsesInstructions,
@@ -158,7 +159,7 @@ export const streamSimpleAzureOpenAIResponses: StreamFunction<"azure-openai-resp
 };
 
 function normalizeAzureBaseUrl(baseUrl: string): string {
-  const trimmed = baseUrl.trim().replace(/\/+$/, "");
+  const trimmed = trimTrailingSlashes(baseUrl.trim());
   let url: URL;
   try {
     url = new URL(trimmed);
@@ -168,7 +169,7 @@ function normalizeAzureBaseUrl(baseUrl: string): string {
 
   const isAzureHost =
     url.hostname.endsWith(".openai.azure.com") || url.hostname.endsWith(".cognitiveservices.azure.com");
-  const normalizedPath = url.pathname.replace(/\/+$/, "");
+  const normalizedPath = trimTrailingSlashes(url.pathname);
 
   // Ensure Azure hosts have /openai/v1 as base path so the AzureOpenAI SDK
   // can append /deployments/<model>/... and ?api-version=v1 correctly.
@@ -177,7 +178,7 @@ function normalizeAzureBaseUrl(baseUrl: string): string {
     url.search = "";
   }
 
-  return url.toString().replace(/\/+$/, "");
+  return trimTrailingSlashes(url.toString());
 }
 
 function buildDefaultBaseUrl(resourceName: string): string {

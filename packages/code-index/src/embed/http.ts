@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { trimTrailingSlashes } from "../utils/trailing-slashes.ts";
 import { EmbeddingError } from "./errors.ts";
 import type { EmbeddingProvider } from "./provider.ts";
 import { formatEmbeddingQuery, queryInstructionForModel } from "./query-instruction.ts";
@@ -40,7 +41,7 @@ export class EmbeddingProviderHttp implements EmbeddingProvider {
     model: string = "Qwen/Qwen3-Embedding-0.6B",
     options: Partial<EmbeddingProviderHttpOptions> = {},
   ) {
-    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.baseUrl = trimTrailingSlashes(baseUrl);
     this.dim = dim;
     this.options = { ...DEFAULT_HTTP_OPTIONS, ...options };
     this.queryInstruction = queryInstructionForModel(model);

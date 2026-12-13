@@ -6,7 +6,7 @@ import { stripAnsi } from "./ansi.ts";
  * p is a permanent fork: update checks only trust sources the fork controls.
  * The npm registry entry is authoritative because self-update installs exactly this package from npm.
  */
-const LATEST_VERSION_URL = `https://registry.npmjs.org/${PACKAGE_NAME.replace("/", "%2f")}/latest`;
+const LATEST_VERSION_URL = `https://registry.npmjs.org/${PACKAGE_NAME.replaceAll("/", "%2f")}/latest`;
 const RELEASE_NOTES_URL_PREFIX = "https://api.github.com/repos/dst0/p/releases/tags/v";
 const VERSION_CHECK_TIMEOUT_MS = 10000;
 
