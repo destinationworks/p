@@ -1,62 +1,54 @@
 import type { Model } from "../../types.ts";
+import { baseUrlHostname, isHostOrSubdomainOf } from "./base-url-host.ts";
 import { isLocalOrPrivateBaseUrl } from "./streaming-accumulation.ts";
 import type { ResolvedOpenAICompletionsCompat } from "./types.ts";
 
 export function detectCompat(model: Model<"openai-completions">): ResolvedOpenAICompletionsCompat {
   const provider = model.provider;
   const baseUrl = model.baseUrl;
+  const hostname = baseUrlHostname(baseUrl);
+  const hostIs = (...domains: string[]) => isHostOrSubdomainOf(hostname, ...domains);
 
-  const isZai =
-    provider === "zai" ||
-    provider === "zai-coding-cn" ||
-    baseUrl.includes("api.z.ai") ||
-    baseUrl.includes("open.bigmodel.cn");
-  const isTogether =
-    provider === "together" || baseUrl.includes("api.together.ai") || baseUrl.includes("api.together.xyz");
-  const isMoonshot = provider === "moonshotai" || provider === "moonshotai-cn" || baseUrl.includes("api.moonshot.");
-  const isOpenRouter = provider === "openrouter" || baseUrl.includes("openrouter.ai");
-  const isCloudflareWorkersAI = provider === "cloudflare-workers-ai" || baseUrl.includes("api.cloudflare.com");
-  const isCloudflareAiGateway = provider === "cloudflare-ai-gateway" || baseUrl.includes("gateway.ai.cloudflare.com");
-  const isNvidia = provider === "nvidia" || baseUrl.includes("integrate.api.nvidia.com");
-  const isAntLing = provider === "ant-ling" || baseUrl.includes("api.ant-ling.com");
-  const isOfficialOpenAI = baseUrl.includes("api.openai.com");
+  const isZai = provider === "zai" || provider === "zai-coding-cn" || hostIs("api.z.ai", "open.bigmodel.cn");
+  const isTogether = provider === "together" || hostIs("api.together.ai", "api.together.xyz");
+  const isMoonshot = provider === "moonshotai" || provider === "moonshotai-cn" || hostname.startsWith("api.moonshot.");
+  const isOpenRouter = provider === "openrouter" || hostIs("openrouter.ai");
+  const isCloudflareWorkersAI = provider === "cloudflare-workers-ai" || hostIs("api.cloudflare.com");
+  const isCloudflareAiGateway = provider === "cloudflare-ai-gateway" || hostIs("gateway.ai.cloudflare.com");
+  const isNvidia = provider === "nvidia" || hostIs("integrate.api.nvidia.com");
+  const isAntLing = provider === "ant-ling" || hostIs("api.ant-ling.com");
+  const isOfficialOpenAI = hostIs("api.openai.com");
   const isLlamaCpp =
     provider.includes("llama") ||
     provider.includes("llm") ||
     provider.includes("orchestrator") ||
     baseUrl.includes("llama") ||
-    baseUrl.includes("llm.org") ||
+    hostIs("llm.org") ||
     baseUrl.includes("orchestrator") ||
     isLocalOrPrivateBaseUrl(baseUrl);
 
   const isNonStandard =
     isNvidia ||
     provider === "cerebras" ||
-    baseUrl.includes("cerebras.ai") ||
+    hostIs("cerebras.ai") ||
     provider === "xai" ||
-    baseUrl.includes("api.x.ai") ||
+    hostIs("api.x.ai") ||
     isTogether ||
-    baseUrl.includes("chutes.ai") ||
-    baseUrl.includes("deepseek.com") ||
+    hostIs("chutes.ai") ||
+    hostIs("deepseek.com") ||
     isZai ||
     isMoonshot ||
     provider === "opencode" ||
-    baseUrl.includes("opencode.ai") ||
+    hostIs("opencode.ai") ||
     isCloudflareWorkersAI ||
     isCloudflareAiGateway ||
     isAntLing;
 
   const useMaxTokens =
-    baseUrl.includes("chutes.ai") ||
-    isMoonshot ||
-    isCloudflareAiGateway ||
-    isTogether ||
-    isNvidia ||
-    isAntLing ||
-    isLlamaCpp;
+    hostIs("chutes.ai") || isMoonshot || isCloudflareAiGateway || isTogether || isNvidia || isAntLing || isLlamaCpp;
 
-  const isGrok = provider === "xai" || baseUrl.includes("api.x.ai");
-  const isDeepSeek = provider === "deepseek" || baseUrl.includes("deepseek.com");
+  const isGrok = provider === "xai" || hostIs("api.x.ai");
+  const isDeepSeek = provider === "deepseek" || hostIs("deepseek.com");
   const isOpenRouterDeveloperRoleModel =
     isOpenRouter && (model.id.startsWith("anthropic/") || model.id.startsWith("openai/"));
   const cacheControlFormat = provider === "openrouter" && model.id.startsWith("anthropic/") ? "anthropic" : undefined;

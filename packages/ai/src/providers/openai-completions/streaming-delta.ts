@@ -1,5 +1,6 @@
 import type { CacheRetention, Context, Model } from "../../types.ts";
 import { clampOpenAIPromptCacheKey } from "../openai-prompt-cache.ts";
+import { baseUrlHostname, isHostOrSubdomainOf } from "./base-url-host.ts";
 import { convertMessages } from "./content-mapping.ts";
 import { getCompat } from "./error-handling.ts";
 import { resolveCacheRetention } from "./message-conversion.ts";
@@ -27,7 +28,7 @@ export function buildParams(
     stream: true,
     return_progress: true,
     prompt_cache_key:
-      (model.baseUrl.includes("api.openai.com") && cacheRetention !== "none") ||
+      (isHostOrSubdomainOf(baseUrlHostname(model.baseUrl), "api.openai.com") && cacheRetention !== "none") ||
       (cacheRetention === "long" && compat.supportsLongCacheRetention)
         ? clampOpenAIPromptCacheKey(options?.sessionId)
         : undefined,
