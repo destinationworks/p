@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { EmbeddingError, VectorStoreError } from "../../embed/errors.ts";
+import { trimTrailingSlashes } from "../../utils/trailing-slashes.ts";
 import type { RagErrorCode, StoredChunkPayload } from "../types.ts";
 import { CodeRagError } from "./coderagerror.ts";
 
@@ -10,7 +11,7 @@ export function normalizeRepositoryPath(value: string): string {
 }
 
 export function normalizePathFilter(value: string): string {
-  const normalized = value.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  const normalized = trimTrailingSlashes(value.replaceAll("\\", "/").replace(/^\.\//, ""));
   if (!normalized || path.posix.isAbsolute(normalized) || /^[a-zA-Z]:\//.test(normalized)) {
     throw new CodeRagError("RAG_SECURITY_BLOCK", "Path filter must be repository-relative");
   }

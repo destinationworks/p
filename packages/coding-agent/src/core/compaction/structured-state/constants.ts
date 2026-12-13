@@ -44,8 +44,6 @@ export const NORMALIZE_PREFIX_REGEX = /^(?:(?:✅|⏳|•|➖|❌|🚧|📌|🚩
 export const NORMALIZE_ACTION_REGEX =
   /^(?:impl|implement|explore|check|verify|run|change|find|fix|investigate|update|create)\s*:\s*/g;
 
-export const NORMALIZE_PARENS_REGEX = /\([^)]*\)\s*$/g;
-
 export const NORMALIZE_SPACE_REGEX = /\s+/g;
 
 export const normalizationCache = new Map<string, string>();

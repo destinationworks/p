@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../utils/trailing-slashes.ts";
 import { type QdrantHttpEndpoint, requestQdrantResult } from "./qdrant-http-request.ts";
 import { QDRANT_PAYLOAD_INDEXES } from "./qdrant-payload-indexes.ts";
 import { assertQdrantUpdateCompleted } from "./qdrant-update-result.ts";
@@ -19,7 +20,7 @@ export class QdrantCollectionAdmin {
 
   constructor(options: QdrantCollectionAdminOptions) {
     this.endpoint = {
-      baseUrl: options.url.replace(/\/+$/, ""),
+      baseUrl: trimTrailingSlashes(options.url),
       timeoutMs: options.timeoutMs,
       apiKey: options.apiKey,
       fetchImpl: options.fetch ?? globalThis.fetch,

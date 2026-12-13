@@ -27,16 +27,15 @@ import {
   type Result,
   toError,
 } from "../types.ts";
+import { trimTrailingSlashes } from "../utils/trailing-slashes.ts";
 
 function resolvePath(cwd: string, path: string): string {
   return isAbsolute(path) ? path : resolve(cwd, path);
 }
 
-function fileKindFromStats(stats: {
-  isFile(): boolean;
-  isDirectory(): boolean;
-  isSymbolicLink(): boolean;
-}): FileKind | undefined {
+type FileKindStats = { isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean };
+
+function fileKindFromStats(stats: FileKindStats): FileKind | undefined {
   if (stats.isFile()) return "file";
   if (stats.isDirectory()) return "directory";
   if (stats.isSymbolicLink()) return "symlink";
@@ -50,7 +49,7 @@ function fileInfoFromStats(
   const kind = fileKindFromStats(stats);
   if (!kind) return err(new FileError("invalid", "Unsupported file type", path));
   return ok({
-    name: path.replace(/\/+$/, "").split("/").pop() ?? path,
+    name: trimTrailingSlashes(path).split("/").pop() ?? path,
     path,
     kind,
     size: stats.size,

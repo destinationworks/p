@@ -2,7 +2,6 @@ import type { EvidencePointer } from "../compaction.ts";
 import {
   COMPARABLE_TEXT_STOP_WORDS,
   NORMALIZE_ACTION_REGEX,
-  NORMALIZE_PARENS_REGEX,
   NORMALIZE_PREFIX_REGEX,
   NORMALIZE_SPACE_REGEX,
   normalizationCache,
@@ -21,6 +20,7 @@ import {
   isPlaceholderGoal,
   normalizeCanonicalRequest,
 } from "./state-extraction.ts";
+import { stripTrailingParenthetical } from "./trailing-parenthetical.ts";
 import type {
   Decision,
   OriginalUserRequest,
@@ -242,11 +242,9 @@ export function normalizeComparableText(text: string): string {
   // Reset cache if it gets too large to prevent memory leak
   if (normalizationCache.size > 2000) normalizationCache.clear();
 
-  cached = text
-    .toLowerCase()
-    .replace(NORMALIZE_PREFIX_REGEX, "")
-    .replace(NORMALIZE_ACTION_REGEX, "")
-    .replace(NORMALIZE_PARENS_REGEX, "")
+  cached = stripTrailingParenthetical(
+    text.toLowerCase().replace(NORMALIZE_PREFIX_REGEX, "").replace(NORMALIZE_ACTION_REGEX, ""),
+  )
     .replace(NORMALIZE_SPACE_REGEX, " ")
     .trim();
   normalizationCache.set(text, cached);
