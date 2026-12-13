@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Stop the indexed-repository registry from leaving temporary files in the agent directory: a failed registry write or rename now removes its temporary file, and daemon start removes registry temporary files of writers that are gone, as it already did for status files."
+}

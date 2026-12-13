@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import type { CodeRagService } from "@dst0/p-code-index";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { removeStaleIndexingStatusTempFiles } from "../src/core/indexing-daemon/helpers.ts";
+import { removeStaleIndexingTempFiles } from "../src/core/indexing-daemon/helpers.ts";
 import { IndexingDaemon } from "../src/core/indexing-daemon.ts";
 import { INDEXING_SERVICE_STATUS_FILE, writeIndexingServiceStatus } from "../src/core/indexing-service.ts";
 
@@ -63,6 +63,18 @@ describe("indexing status temporary files", () => {
     expect(agentDirEntries(agentDir)).toEqual([]);
   });
 
+  it("keeps the original error when removing the temporary file also fails", () => {
+    const agentDir = createAgentDir();
+    vi.spyOn(fs, "renameSync").mockImplementation(() => {
+      throw Object.assign(new Error("EXDEV: cross-device link not permitted, rename"), { code: "EXDEV" });
+    });
+    vi.spyOn(fs, "rmSync").mockImplementation(() => {
+      throw Object.assign(new Error("EACCES: permission denied, unlink"), { code: "EACCES" });
+    });
+
+    expect(() => writeIndexingServiceStatus(agentDir, statusData())).toThrow("EXDEV");
+  });
+
   it("leaves only the committed status file after a successful write", () => {
     const agentDir = createAgentDir();
 
@@ -92,7 +104,7 @@ describe("indexing status temporary files", () => {
 
     try {
       expect(livePid).toBeGreaterThan(0);
-      const removed = removeStaleIndexingStatusTempFiles(agentDir);
+      const removed = removeStaleIndexingTempFiles(agentDir);
 
       expect(removed).toEqual([`${INDEXING_SERVICE_STATUS_FILE}.${DEAD_PID}.tmp`]);
       expect(agentDirEntries(agentDir)).toEqual([...kept].sort());
@@ -103,7 +115,7 @@ describe("indexing status temporary files", () => {
   });
 
   it("treats a missing agent directory as nothing to clean", () => {
-    expect(removeStaleIndexingStatusTempFiles(path.join(createAgentDir(), "missing"))).toEqual([]);
+    expect(removeStaleIndexingTempFiles(path.join(createAgentDir(), "missing"))).toEqual([]);
   });
 
   it("clears stale status temporary files when the daemon starts", async () => {
@@ -118,7 +130,7 @@ describe("indexing status temporary files", () => {
       expect(fs.existsSync(stale)).toBe(false);
       expect(fs.existsSync(path.join(agentDir, INDEXING_SERVICE_STATUS_FILE))).toBe(true);
       expect(logs.mock.calls.flat().join("\n")).toContain(
-        `Removed stale status temporary files: ${INDEXING_SERVICE_STATUS_FILE}.${DEAD_PID}.tmp`,
+        `Removed stale temporary files: ${INDEXING_SERVICE_STATUS_FILE}.${DEAD_PID}.tmp`,
       );
     } finally {
       await daemon.stop();
@@ -142,7 +154,7 @@ describe("indexing status temporary files", () => {
     try {
       await daemon.start();
       expect(errors.mock.calls.flat().join("\n")).toContain(
-        "Could not clean stale status temporary files: EACCES: permission denied",
+        "Could not clean stale temporary files: EACCES: permission denied",
       );
       expect(fs.existsSync(stale)).toBe(true);
       expect(fs.existsSync(path.join(agentDir, INDEXING_SERVICE_STATUS_FILE))).toBe(true);

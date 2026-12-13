@@ -4,7 +4,7 @@ import { isTrayEnabled } from "../../indexing-tray-manager.ts";
 import {
   acquireDaemonLock,
   releaseDaemonLock,
-  removeStaleIndexingStatusTempFiles,
+  removeStaleIndexingTempFiles,
   safeErrorMessage,
   shouldRefreshRuntime,
 } from "../helpers.ts";
@@ -22,11 +22,11 @@ export async function do_start(self: IndexingDaemon): Promise<void> {
   fs.mkdirSync(self.options.agentDir, { recursive: true, mode: 0o700 });
   self.daemonLock = acquireDaemonLock(self.options.agentDir);
   try {
-    // Only the lock holder writes the status file, so leftovers from dead writers are safe to remove.
-    const removed = removeStaleIndexingStatusTempFiles(self.options.agentDir);
-    if (removed.length > 0) self.log("debug", `Removed stale status temporary files: ${removed.join(", ")}`);
+    // Temporary status and registry files of writers that are gone are leftovers, safe to remove.
+    const removed = removeStaleIndexingTempFiles(self.options.agentDir);
+    if (removed.length > 0) self.log("debug", `Removed stale temporary files: ${removed.join(", ")}`);
   } catch (error) {
-    self.log("error", `Could not clean stale status temporary files: ${safeErrorMessage(error)}`);
+    self.log("error", `Could not clean stale temporary files: ${safeErrorMessage(error)}`);
   }
   try {
     // Only the lock holder owns the tray. Start it before Qdrant and the registry sync, which can
