@@ -37,15 +37,38 @@ function entries(agentDir: string): string[] {
   return fs.readdirSync(agentDir).sort();
 }
 
+function thrownCode(action: () => unknown): unknown {
+  try {
+    action();
+  } catch (error) {
+    return error instanceof Error ? Reflect.get(error, "code") : error;
+  }
+  throw new Error("expected the action to throw");
+}
+
 describe("indexed repository registry temporary files", () => {
   it("removes its temporary file and reports the failure when the rename fails", () => {
     const { agentDir, repo } = createFixture();
     // A directory at the registry path makes rename(file, directory) fail on Linux and macOS.
     fs.mkdirSync(path.join(agentDir, INDEXED_REPOS_FILE, "occupied"), { recursive: true });
 
-    expect(() => enableIndexingForRepo(repo, agentDir)).toThrow();
+    // The caller must see the rename failure itself, not an error from removing the temporary file.
+    expect(thrownCode(() => enableIndexingForRepo(repo, agentDir))).toMatch(/^(EISDIR|ENOTEMPTY|EEXIST|EPERM)$/);
 
     expect(entries(agentDir)).toEqual([INDEXED_REPOS_FILE]);
+  });
+
+  it("keeps the original error when removing the temporary file also fails", () => {
+    const { agentDir, repo } = createFixture();
+    vi.spyOn(fs, "renameSync").mockImplementation(() => {
+      throw Object.assign(new Error("EXDEV: cross-device link not permitted, rename"), { code: "EXDEV" });
+    });
+    const removal = vi.spyOn(fs, "rmSync").mockImplementation(() => {
+      throw Object.assign(new Error("EACCES: permission denied, unlink"), { code: "EACCES" });
+    });
+
+    expect(thrownCode(() => enableIndexingForRepo(repo, agentDir))).toBe("EXDEV");
+    expect(removal).toHaveBeenCalledWith(expect.stringMatching(/indexed-repos\.json\.\d+\.\d+\.tmp$/), { force: true });
   });
 
   it("removes a partially written temporary file when the disk fills during the write", () => {

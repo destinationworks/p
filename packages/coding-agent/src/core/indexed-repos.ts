@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { getAgentDir } from "../config.ts";
+import { writeFileThroughTemporary } from "./indexing-atomic-file.ts";
 import { canonicalizePath, findWorkspaceRoot } from "./workspace-root.ts";
 
 export const INDEXED_REPOS_FILE = "indexed-repos.json";
@@ -229,16 +230,12 @@ function getGitRemote(repoPath: string): string {
 function saveIndexedRepos(repos: IndexedRepoEntry[], agentDir: string): void {
   fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
   const filePath = getIndexedReposPath(agentDir);
-  const temporaryPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  const data = `${JSON.stringify({ schemaVersion: INDEXED_REPOS_SCHEMA_VERSION, repos }, undefined, 2)}\n`;
-  try {
-    fs.writeFileSync(temporaryPath, data, { mode: 0o600 });
-    fs.renameSync(temporaryPath, filePath);
-  } catch (error) {
-    // A failed write (disk full) or rename must not leave its temporary file behind.
-    fs.rmSync(temporaryPath, { force: true });
-    throw error;
-  }
+  writeFileThroughTemporary(
+    filePath,
+    `${filePath}.${process.pid}.${Date.now()}.tmp`,
+    `${JSON.stringify({ schemaVersion: INDEXED_REPOS_SCHEMA_VERSION, repos }, undefined, 2)}\n`,
+    0o600,
+  );
 }
 
 function isIndexedReposData(value: unknown): value is IndexedReposData {

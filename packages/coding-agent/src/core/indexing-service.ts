@@ -8,6 +8,7 @@ import {
   prioritizeIndexingForRepo,
   type RepoIndexingDecision,
 } from "./indexed-repos.ts";
+import { writeFileThroughTemporary } from "./indexing-atomic-file.ts";
 import { readIndexingSelectionConfiguration } from "./indexing-config-reader.ts";
 import { type RepoDecisionInfo, resolveRepoDecision } from "./indexing-decision-inheritance.ts";
 
@@ -140,15 +141,12 @@ export class IndexingService {
 export function writeIndexingServiceStatus(agentDir: string, value: IndexingServiceStatusData): void {
   const filePath = path.join(agentDir, INDEXING_SERVICE_STATUS_FILE);
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  const temporaryPath = `${filePath}.${process.pid}.tmp`;
-  try {
-    fs.writeFileSync(temporaryPath, `${JSON.stringify(value, undefined, 2)}\n`, { mode: 0o600 });
-    fs.renameSync(temporaryPath, filePath);
-  } catch (error) {
-    // A failed write (disk full) or rename must not leave its temporary file behind.
-    fs.rmSync(temporaryPath, { force: true });
-    throw error;
-  }
+  writeFileThroughTemporary(
+    filePath,
+    `${filePath}.${process.pid}.tmp`,
+    `${JSON.stringify(value, undefined, 2)}\n`,
+    0o600,
+  );
 }
 
 export function getIndexingRuntimeProvenance(daemonPath: string | undefined): IndexingRuntimeProvenance | undefined {

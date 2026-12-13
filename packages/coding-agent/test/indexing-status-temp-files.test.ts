@@ -63,6 +63,18 @@ describe("indexing status temporary files", () => {
     expect(agentDirEntries(agentDir)).toEqual([]);
   });
 
+  it("keeps the original error when removing the temporary file also fails", () => {
+    const agentDir = createAgentDir();
+    vi.spyOn(fs, "renameSync").mockImplementation(() => {
+      throw Object.assign(new Error("EXDEV: cross-device link not permitted, rename"), { code: "EXDEV" });
+    });
+    vi.spyOn(fs, "rmSync").mockImplementation(() => {
+      throw Object.assign(new Error("EACCES: permission denied, unlink"), { code: "EACCES" });
+    });
+
+    expect(() => writeIndexingServiceStatus(agentDir, statusData())).toThrow("EXDEV");
+  });
+
   it("leaves only the committed status file after a successful write", () => {
     const agentDir = createAgentDir();
 
