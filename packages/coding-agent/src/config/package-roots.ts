@@ -6,6 +6,7 @@ import {
   getInferredNpmInstall,
   getPackageDir,
   makeSelfUpdateCommand,
+  quoteShellWord,
   readCommandOutput,
 } from "./self-update.ts";
 import type { InstallMethod, SelfUpdateCommand } from "./types.ts";
@@ -60,7 +61,12 @@ export function getSelfUpdateCommandForMethod(
       const packageDir = getPackageDir();
       const gitRoot = findGitRoot(packageDir);
       if (!gitRoot) return undefined;
-      return makeSelfUpdateCommand("bash", ["-c", `cd ${gitRoot} && git pull && npm run build`]);
+      // The checkout path is a positional parameter, never script text, so spaces, quotes and `$(...)` stay literal.
+      return {
+        command: "bash",
+        args: ["-c", 'cd -- "$1" && git pull && npm run build', "bash", gitRoot],
+        display: `cd ${quoteShellWord(gitRoot)} && git pull && npm run build`,
+      };
     }
     case "unknown":
       return undefined;

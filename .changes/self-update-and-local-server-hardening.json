@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["ai", "coding-agent"],
+  "type": "Fixed",
+  "summary": "Run source-checkout self-update with the checkout path as a literal argument, reject cross-site and DNS-rebound requests to p-voice with a per-launch token, and write p-ai login credentials with owner-only permissions."
+}

@@ -158,8 +158,15 @@ export function sendJson(response: ServerResponse, statusCode: number, value: un
   response.end(body);
 }
 
-export function sendText(response: ServerResponse, statusCode: number, contentType: string, body: string): void {
+export function sendText(
+  response: ServerResponse,
+  statusCode: number,
+  contentType: string,
+  body: string,
+  headers: Record<string, string> = {},
+): void {
   response.writeHead(statusCode, {
+    ...headers,
     "content-type": contentType,
     "content-length": Buffer.byteLength(body).toString(),
   });

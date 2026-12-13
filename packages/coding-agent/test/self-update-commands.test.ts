@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSelfUpdateCommandForMethod } from "../src/config/package-roots.ts";
-import { PACKAGE_NAME } from "../src/config.ts";
+import { getSelfUpdateUnavailableInstruction, PACKAGE_NAME } from "../src/config.ts";
 import { runSelfUpdate } from "../src/package-manager-cli/list-command.ts";
 
 describe("source checkout self-update command", () => {
@@ -29,12 +30,62 @@ describe("source checkout self-update command", () => {
 
     const expected = {
       command: "bash",
-      args: ["-c", `cd ${tempDir} && git pull && npm run build`],
-      display: `bash -c "cd ${tempDir} && git pull && npm run build"`,
+      args: ["-c", 'cd -- "$1" && git pull && npm run build', "bash", tempDir],
+      display: `cd '${tempDir}' && git pull && npm run build`,
     };
     expect(getSelfUpdateCommandForMethod("source-checkout", PACKAGE_NAME)).toEqual(expected);
     // A checkout builds whatever it pulls, so it is never pinned or version-verified.
     expect(getSelfUpdateCommandForMethod("source-checkout", PACKAGE_NAME, undefined, "1.2.4")).toEqual(expected);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "pulls and builds a checkout whose path holds spaces, quotes and command substitution as literal text",
+    () => {
+      const checkout = join(tempDir, "check out 'q' $(touch pwned)");
+      mkdirSync(join(checkout, ".git"), { recursive: true });
+      writeFileSync(join(checkout, ".git", "HEAD"), "ref: refs/heads/main\n");
+      mkdirSync(join(checkout, "packages", "coding-agent"), { recursive: true });
+      process.env.P_PACKAGE_DIR = join(checkout, "packages", "coding-agent");
+      const fakeBin = join(tempDir, "bin");
+      const log = join(tempDir, "calls.log");
+      mkdirSync(fakeBin);
+      for (const tool of ["git", "npm"]) {
+        writeFileSync(join(fakeBin, tool), `#!/bin/sh\nprintf '%s|%s\\n' "$PWD" "${tool} $*" >> '${log}'\n`, {
+          mode: 0o755,
+        });
+      }
+
+      const command = getSelfUpdateCommandForMethod("source-checkout", PACKAGE_NAME);
+      const result = spawnSync(command?.command ?? "", command?.args ?? [], {
+        cwd: tempDir,
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? ""}` },
+      });
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(readFileSync(log, "utf8")).toBe(`${checkout}|git pull\n${checkout}|npm run build\n`);
+      expect(existsSync(join(tempDir, "pwned"))).toBe(false);
+      expect(command?.display).toBe(
+        `cd '${tempDir}/check out '\\''q'\\'' $(touch pwned)' && git pull && npm run build`,
+      );
+    },
+  );
+
+  it("quotes the checkout path in the manual update instruction", () => {
+    const checkout = join(tempDir, "node_modules", "it's here");
+    mkdirSync(join(checkout, ".git"), { recursive: true });
+    writeFileSync(join(checkout, ".git", "HEAD"), "ref: refs/heads/main\n");
+    process.env.P_PACKAGE_DIR = checkout;
+    const execPath = Object.getOwnPropertyDescriptor(process, "execPath");
+    // Install detection reads the executable path; a node_modules path selects the source-checkout probe.
+    Object.defineProperty(process, "execPath", { value: join(checkout, "bin", "node"), configurable: true });
+    try {
+      expect(getSelfUpdateUnavailableInstruction(PACKAGE_NAME)).toBe(
+        `Run: cd '${tempDir}/node_modules/it'\\''s here' && git pull && npm run build`,
+      );
+    } finally {
+      if (execPath) Object.defineProperty(process, "execPath", execPath);
+    }
   });
 
   it("offers no command when the package directory is not inside a git checkout", () => {

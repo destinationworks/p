@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 
 import { createInterface } from "node:readline";
-import { existsSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { getOAuthProvider, getOAuthProviders } from "./utils/oauth/index.ts";
 import type { OAuthCredentials, OAuthProviderId } from "./utils/oauth/types.ts";
+import { writePrivateAuthFile } from "./utils/private-auth-file.ts";
 
 const AUTH_FILE = "auth.json";
 const PROVIDERS = getOAuthProviders();
@@ -22,7 +23,7 @@ function loadAuth(): Record<string, { type: "oauth" } & OAuthCredentials> {
 }
 
 function saveAuth(auth: Record<string, { type: "oauth" } & OAuthCredentials>): void {
-  writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2), "utf-8");
+  writePrivateAuthFile(AUTH_FILE, auth);
 }
 
 async function login(providerId: OAuthProviderId): Promise<void> {
