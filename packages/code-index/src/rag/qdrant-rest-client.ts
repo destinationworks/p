@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../utils/trailing-slashes.ts";
 import { type QdrantHttpEndpoint, requestQdrantResult } from "./qdrant-http-request.ts";
 import type { QdrantPayloadSchema } from "./qdrant-payload-indexes.ts";
 import { assertQdrantUpdateCompleted } from "./qdrant-update-result.ts";
@@ -92,7 +93,7 @@ export class FetchQdrantRestClient implements QdrantRestClient {
 
   constructor(options: QdrantVectorStoreOptions) {
     this.endpoint = {
-      baseUrl: options.url.replace(/\/+$/, ""),
+      baseUrl: trimTrailingSlashes(options.url),
       timeoutMs: options.timeoutMs,
       apiKey: options.apiKey,
       fetchImpl: options.fetch ?? globalThis.fetch,

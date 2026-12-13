@@ -229,7 +229,10 @@ export function createPlainSummaryFallback(summary: string): string {
 }
 
 export function cleanupHeadingLabel(label: string): string {
-  return label.replace(/[*:]+$/g, "").trim();
+  // A backwards scan instead of `/[*:]+$/`, which backtracks quadratically over long runs of `*` or `:`.
+  let end = label.length;
+  while (end > 0 && (label[end - 1] === "*" || label[end - 1] === ":")) end--;
+  return label.slice(0, end).trim();
 }
 
 export function normalizeHeadingLabel(label: string): string {
@@ -239,7 +242,8 @@ export function normalizeHeadingLabel(label: string): string {
 export function parseLooseHeading(line: string): string | undefined {
   const trimmed = line.trim();
   if (!trimmed) return undefined;
-  const markdownMatch = trimmed.match(/^#{1,6}\s+(.+?)\s*$/);
+  // `trimmed` has no trailing whitespace, so `(\S.*)$` matches what `(.+?)\s*$` did without its quadratic backtracking.
+  const markdownMatch = trimmed.match(/^#{1,6}\s+(\S.*)$/);
   if (markdownMatch) return cleanupHeadingLabel(markdownMatch[1]);
   const boldMatch = trimmed.match(/^\*\*(.+?)\*\*:?\s*$/);
   if (boldMatch) return cleanupHeadingLabel(boldMatch[1]);

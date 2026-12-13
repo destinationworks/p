@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["agent", "ai", "coding-agent"],
+  "type": "Fixed",
+  "summary": "Parse requirement-source cues, compaction plans and headings, diffs, JSONC settings and trailing-slash URLs and paths in linear time instead of hanging on adversarial text."
+}

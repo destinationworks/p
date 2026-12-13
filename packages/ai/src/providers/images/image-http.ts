@@ -1,4 +1,5 @@
 import { MAX_IMAGE_BYTES } from "../../utils/image-mime.ts";
+import { trimTrailingSlashes } from "../../utils/trailing-slashes.ts";
 
 export const MAX_IMAGE_JSON_RESPONSE_BYTES = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 1024 * 1024;
 const MAX_ERROR_RESPONSE_BYTES = 4096;
@@ -135,7 +136,7 @@ export async function postImageJson<T>(
 ): Promise<ImageJsonResponse<T>> {
   const fetchFunction = options.fetch ?? globalThis.fetch;
   if (!fetchFunction) throw new Error("Image generation requires a fetch implementation");
-  const url = `${baseUrl.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+  const url = `${trimTrailingSlashes(baseUrl)}/${path.replace(/^\/+/, "")}`;
   const headers = requestHeaders(options);
   headers.set("content-type", "application/json");
   const maxRetries = options.maxRetries ?? 0;
@@ -188,7 +189,7 @@ export async function getImageJson<T>(
 ): Promise<ImageJsonResponse<T>> {
   const fetchFunction = options.fetch ?? globalThis.fetch;
   if (!fetchFunction) throw new Error("Image generation requires a fetch implementation");
-  const url = `${baseUrl.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+  const url = `${trimTrailingSlashes(baseUrl)}/${path.replace(/^\/+/, "")}`;
   const response = await fetchFunction(url, {
     method: "GET",
     headers: requestHeaders(options),

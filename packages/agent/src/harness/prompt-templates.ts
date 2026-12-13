@@ -1,5 +1,6 @@
 import { parse } from "yaml";
 import { type ExecutionEnv, type FileInfo, type PromptTemplate, type Result, toError } from "./types.ts";
+import { trimTrailingSlashes } from "./utils/trailing-slashes.ts";
 
 export type PromptTemplateDiagnosticCode = "file_info_failed" | "list_failed" | "read_failed" | "parse_failed";
 
@@ -214,7 +215,7 @@ function parseFrontmatter<T extends Record<string, unknown>>(
 }
 
 function basenameEnvPath(path: string): string {
-  const normalized = path.replace(/\/+$/, "");
+  const normalized = trimTrailingSlashes(path);
   const slashIndex = normalized.lastIndexOf("/");
   return slashIndex === -1 ? normalized : normalized.slice(slashIndex + 1);
 }

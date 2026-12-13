@@ -9,7 +9,7 @@
   },
   "packages/agent/src/harness/env/nodejs.ts": {
     "classes": 1,
-    "lines": 528
+    "lines": 527
   },
   "packages/agent/src/harness/skills.ts": {
     "classes": 0,

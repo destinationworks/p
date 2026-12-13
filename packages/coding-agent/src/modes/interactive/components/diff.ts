@@ -1,14 +1,30 @@
 import * as Diff from "diff";
 import { theme } from "../theme/theme.ts";
 
+const WHITESPACE = /\s/;
+const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
+
 /**
  * Parse diff line to extract prefix, line number, and content.
  * Format: "+123 content" or "-123 content" or " 123 content" or "     ..."
+ *
+ * Same result as `/^([+-\s])(\s*\d*)\s(.*)$/` in one linear pass; that regex backtracks quadratically
+ * over leading whitespace when the content holds a line terminator that `.` cannot match.
  */
 function parseDiffLine(line: string): { prefix: string; lineNum: string; content: string } | null {
-  const match = line.match(/^([+-\s])(\s*\d*)\s(.*)$/);
-  if (!match) return null;
-  return { prefix: match[1], lineNum: match[2], content: match[3] };
+  const prefix = line[0];
+  if (prefix === undefined || (prefix !== "+" && prefix !== "-" && !WHITESPACE.test(prefix))) return null;
+  let index = 1;
+  while (index < line.length && WHITESPACE.test(line[index])) index++;
+  const whitespaceEnd = index;
+  while (index < line.length && line[index] >= "0" && line[index] <= "9") index++;
+  let separator: number;
+  if (index > whitespaceEnd && index < line.length && WHITESPACE.test(line[index])) separator = index;
+  else if (whitespaceEnd > 1) separator = whitespaceEnd - 1;
+  else return null;
+  const content = line.slice(separator + 1);
+  if (LINE_TERMINATOR.test(content)) return null;
+  return { prefix, lineNum: line.slice(1, separator), content };
 }
 
 /**
