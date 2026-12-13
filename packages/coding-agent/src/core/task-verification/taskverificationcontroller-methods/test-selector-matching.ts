@@ -9,44 +9,15 @@ export function isConcreteTestNameSelector(value: string): boolean {
   if (!selector || !SAFE_TEST_NAME_SELECTOR_PATTERN.test(selector) || selector.replace(/\.\*/gu, "").includes("*")) {
     return false;
   }
-  try {
-    if (new RegExp(selector, "u").test("")) return false;
-  } catch {
-    return false;
-  }
-  const alternatives = literalSelectorAlternatives(selector);
-  return alternatives.every((alternative) =>
-    (alternative.match(SELECTOR_TERM_PATTERN) ?? []).some(
-      (term) => !GENERIC_SELECTOR_TERMS.has(term.toLocaleLowerCase("en-US")),
-    ),
-  );
-}
-
-function literalSelectorAlternatives(selector: string): string[] {
-  const alternatives = [""];
-  let escaped = false;
-  let inCharacterClass = false;
-  for (const character of selector) {
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (character === "\\") {
-      escaped = true;
-      continue;
-    }
-    if (character === "[") {
-      inCharacterClass = true;
-      continue;
-    }
-    if (inCharacterClass) {
-      if (character === "]") inCharacterClass = false;
-      continue;
-    }
-    if (character === "|") alternatives.push("");
-    else alternatives[alternatives.length - 1] += character;
-  }
-  return alternatives;
+  // The checks above leave only literals, anchors, `.`, `.*`, and `|`, so `|` is the only alternation operator.
+  // An alternative that could match an empty test name holds only `^`, `$`, and `.*`, so it has no term.
+  return selector
+    .split("|")
+    .every((alternative) =>
+      (alternative.match(SELECTOR_TERM_PATTERN) ?? []).some(
+        (term) => !GENERIC_SELECTOR_TERMS.has(term.toLocaleLowerCase("en-US")),
+      ),
+    );
 }
 
 export function isFocusedTestFile(value: string): boolean {

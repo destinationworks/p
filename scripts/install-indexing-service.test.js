@@ -183,7 +183,7 @@ test("selects the ROCm wheel index when Linux exposes an AMD compute device", ()
     }),
     {
       backend: "rocm",
-      version: "2.12.1",
+      version: "2.13.0",
       indexUrl: "https://download.pytorch.org/whl/rocm7.2",
     },
   );
