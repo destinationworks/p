@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -11,9 +11,8 @@ describe("LearningsStore & LearningsDistiller", () => {
   let tempGlobal: string;
 
   beforeEach(() => {
-    tempCwd = join(tmpdir(), `p-test-cwd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-    tempGlobal = join(tmpdir(), `p-test-global-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-    mkdirSync(tempCwd, { recursive: true });
+    tempCwd = mkdtempSync(join(tmpdir(), "p-test-cwd-"));
+    tempGlobal = mkdtempSync(join(tmpdir(), "p-test-global-"));
     mkdirSync(tempGlobal, { recursive: true });
   });
 

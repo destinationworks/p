@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, type MockInstance, vi } from "vitest";
@@ -125,7 +125,7 @@ if(${options.writeInstalledVersion === true}&&args.includes("install")&&pinned) 
   };
 
   beforeEach(() => {
-    tempDir = join(tmpdir(), `p-self-update-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    tempDir = mkdtempSync(join(tmpdir(), "p-self-update-"));
     recordPath = join(tempDir, "npm-calls.json");
     harness.globalPrefix = join(tempDir, "global-prefix");
     harness.selfPackageDir = join(harness.globalPrefix, "lib", "node_modules", "@dst0", "p");

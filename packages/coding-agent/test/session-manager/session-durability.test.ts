@@ -2,7 +2,7 @@ import {
   closeSync,
   fsyncSync,
   linkSync,
-  mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -29,8 +29,7 @@ describe("session durability and recovery", () => {
   let tempDir: string;
 
   beforeEach(() => {
-    tempDir = join(tmpdir(), `session-durability-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    mkdirSync(tempDir, { recursive: true });
+    tempDir = mkdtempSync(join(tmpdir(), "session-durability-"));
   });
 
   afterEach(() => {

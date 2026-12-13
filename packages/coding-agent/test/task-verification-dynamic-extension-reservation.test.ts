@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getModel } from "@dst0/p-ai";
@@ -25,7 +25,7 @@ describe("dynamic extension task verification name reservations", () => {
     "rejects session_start registration of reserved names in %s mode",
     async (taskVerificationMode: TaskVerificationMode) => {
       for (const name of [TASK_VERIFICATION_TOOL_NAME, REQUIREMENT_AUDIT_TOOL_NAME]) {
-        const cwd = join(tmpdir(), `p-dynamic-reserved-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+        const cwd = mkdtempSync(join(tmpdir(), "p-dynamic-reserved-"));
         const agentDir = join(cwd, "agent");
         tempDirectories.push(cwd);
         mkdirSync(agentDir, { recursive: true });

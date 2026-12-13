@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Model } from "@dst0/p-ai";
@@ -16,8 +16,7 @@ describe("ModelRegistry dynamic thinking metadata", () => {
   let authStorage: AuthStorage;
 
   beforeEach(() => {
-    tempDir = join(tmpdir(), `p-dynamic-thinking-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    mkdirSync(tempDir, { recursive: true });
+    tempDir = mkdtempSync(join(tmpdir(), "p-dynamic-thinking-"));
     modelsJsonPath = join(tempDir, "models.json");
     authStorage = AuthStorage.create(join(tempDir, "auth.json"));
     writeStaticModels(modelsJsonPath);

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, registerFauxProvider } from "@dst0/p-ai";
@@ -42,8 +42,7 @@ describe("regression #2860: replaced session callbacks", () => {
   });
 
   async function createRuntimeForTest(extensionFactory: ExtensionFactory, responses: string[]) {
-    const tempDir = join(tmpdir(), `pi-2860-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    mkdirSync(tempDir, { recursive: true });
+    const tempDir = mkdtempSync(join(tmpdir(), "pi-2860-"));
 
     const faux = registerFauxProvider({
       models: [{ id: "faux-1", reasoning: false }],
