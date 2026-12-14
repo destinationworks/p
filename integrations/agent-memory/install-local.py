@@ -160,7 +160,7 @@ def install_runtime():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=("runtime", "p", "codex", "claude", "antigravity", "codex-stop", "antigravity-stop"))
+    parser.add_argument("stage", choices=("runtime", "p", "codex", "claude", "antigravity", "codex-stop", "claude-stop", "antigravity-stop"))
     args = parser.parse_args()
     if not NODE or not BROTLI:
         raise RuntimeError("The installer requires Node and Brotli")

@@ -36,7 +36,7 @@ export function invalidateAntigravityTurn(session) {
 }
 
 export function learningInstruction({ surface, session, turn, cwd }, { project, generation }, state = DEFAULT_STATE) {
-  if (!["codex", "antigravity", "orust"].includes(surface) || !isProjectId(project) ||
+  if (!["codex", "claude", "antigravity", "orust"].includes(surface) || !isProjectId(project) ||
     !validGeneration(generation) || !validId(session) || !validId(turn)) return "";
   protect(state);
   const file = turnFile(state, surface, session, turn);
@@ -61,6 +61,9 @@ export function learningInstruction({ surface, session, turn, cwd }, { project, 
 function completion(surface, input) {
   if (surface === "codex" && input.hook_event_name === "Stop" && input.stop_hook_active === false) {
     return { session: input.session_id, turn: input.turn_id, answer: input.last_assistant_message };
+  }
+  if (surface === "claude" && input.hook_event_name === "Stop" && input.stop_hook_active === false) {
+    return { session: input.session_id, turn: input.prompt_id, answer: input.last_assistant_message };
   }
   if (surface === "orust" && input.hook_event_name === "Stop") {
     return { session: input.session_id, turn: input.turn_id, answer: input.last_assistant_message };

@@ -10,7 +10,7 @@ export function hookResponse(surface, input, recall = recallTurn) {
   const p = surface === "p" || surface === "orust";
   const event = input.hook_event_name ?? input.hookEventName;
   if (event === "Stop") {
-    if (surface === "codex" || surface === "antigravity" || surface === "orust") saveLearning(surface, input);
+    if (surface === "codex" || surface === "claude" || surface === "antigravity" || surface === "orust") saveLearning(surface, input);
     return antigravity ? { decision: "stop" } : {};
   }
   if (!p && event !== (antigravity ? "PreInvocation" : "UserPromptSubmit")) return {};
@@ -22,7 +22,7 @@ export function hookResponse(surface, input, recall = recallTurn) {
       session: input.session_id ?? input.conversationId,
       cwd: input.cwd,
       turn: antigravity ? (input.invocationNum === 0 && singleAntigravityWorkspace(input) ? "current" : undefined)
-        : input.turn_id,
+        : surface === "claude" ? input.prompt_id : input.turn_id,
       prompt: antigravity && input.invocationNum > 0 ? "" : input.prompt ?? input.lastUserInput ?? "",
     });
     if (p) return { ok: true, context: typeof context === "string" ? context : "" };

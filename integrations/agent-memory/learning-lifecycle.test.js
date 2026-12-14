@@ -6,6 +6,91 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+test("Claude lifecycle correlates prompt_id and saves one marked learning in-process", async (t) => {
+  const state = mkdtempSync(join(realpathSync(tmpdir()), "agent-memory-claude-hook-"));
+  const previousHome = process.env.HOME;
+  process.env.HOME = state;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    rmSync(state, { recursive: true, force: true });
+  });
+  const { hookResponse } = await import("./lifecycle-hook.js");
+  const { saveLearning } = await import("./learning-hook.js");
+  const { recallTurn } = await import("./session-context.js");
+  const learningState = join(state, ".config/agent-memory-policy/learning");
+  const session = "f271a4fa-52b0-4694-9bd6-2908df23e32a";
+  const promptId = "a5bb088d-8e37-4bd4-a1c7-a2cfc3a39bd6";
+  const cwd = join(state, "workspace");
+  mkdirSync(cwd);
+  const project = "git:example.test/owner/repo";
+  const generation = "a".repeat(64);
+  const memoryCalls = [];
+  const writes = [];
+  const call = (callCwd, operation, args) => {
+    memoryCalls.push({ callCwd, operation, args });
+    if (operation === "search") return { project, generation, results: [] };
+    if (operation === "learn") {
+      writes.push({ callCwd, operation, args });
+      return { saved: true, project, generation };
+    }
+    throw new Error("Unexpected synthetic memory operation");
+  };
+  const recall = (query) => recallTurn(query, call, join(state, "session-bindings"));
+  const submitted = hookResponse("claude", {
+    hook_event_name: "UserPromptSubmit",
+    session_id: session,
+    prompt_id: promptId,
+    cwd,
+    prompt: "Synthetic prompt",
+  }, recall);
+  assert.deepEqual(memoryCalls[0], {
+    callCwd: cwd,
+    operation: "search",
+    args: { query: "Synthetic prompt", limit: 5 },
+  });
+  const additionalContext = submitted.hookSpecificOutput.additionalContext;
+  const marker = additionalContext.match(/AGENT_MEMORY_LEARNING ([a-f0-9]{32})/u)?.[0];
+  assert.ok(marker);
+
+  assert.deepEqual(hookResponse("claude", {
+    hook_event_name: "Stop",
+    stop_hook_active: false,
+    session_id: session,
+    prompt_id: promptId,
+    cwd,
+    last_assistant_message: "Synthetic completed response without a learning marker.",
+  }, recall), {});
+  const missingId = hookResponse("claude", {
+    hook_event_name: "UserPromptSubmit",
+    session_id: session,
+    prompt_id: undefined,
+    cwd,
+    prompt: "Synthetic prompt",
+  }, recall);
+  assert.equal(missingId.hookSpecificOutput?.additionalContext, undefined);
+
+  const stop = {
+    hook_event_name: "Stop",
+    stop_hook_active: false,
+    session_id: session,
+    prompt_id: promptId,
+    cwd,
+    last_assistant_message: `A normal answer.\n${marker} A verified Claude hook correlates learning with the prompt ID.`,
+  };
+  assert.equal(saveLearning("claude", stop, { state: learningState, call }), true);
+  assert.equal(saveLearning("claude", stop, { state: learningState, call }), false);
+  assert.deepEqual(writes, [{
+    callCwd: cwd,
+    operation: "learn",
+    args: {
+      content: "A verified Claude hook correlates learning with the prompt ID.",
+      project,
+      generation,
+    },
+  }]);
+});
+
 test("every supported preflight and Stop adapter persists only one marked learning", (t) => {
   const home = mkdtempSync(join(realpathSync(tmpdir()), "agent-memory-lifecycle-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -45,10 +130,11 @@ export function callMemory(cwd, operation, args) {
   const advertised = join(dirname(transcript), "transcript_full.jsonl");
   writeFileSync(advertised, "The full transcript is not an input to the learner.");
 
-  for (const [i, surface] of ["codex", "antigravity", "orust"].entries()) {
+  for (const [i, surface] of ["codex", "claude", "antigravity", "orust"].entries()) {
     const agy = surface === "antigravity";
     const common = agy ? { cwd, conversationId: session, workspacePaths: [cwd], transcriptPath: advertised, lastUserInput: prompt }
-      : { cwd, session_id: session, turn_id: "fixture-turn" };
+      : surface === "claude" ? { cwd, session_id: session, prompt_id: "fixture-prompt" }
+        : { cwd, session_id: session, turn_id: "fixture-turn" };
     const pre = agy ? { ...common, hookEventName: "PreInvocation", invocationNum: 0 }
       : { ...common, hook_event_name: "UserPromptSubmit", prompt };
     const stop = agy ? { ...common, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL", fullyIdle: true, continuationActive: false }
@@ -68,11 +154,27 @@ export function callMemory(cwd, operation, args) {
     const before = invoke(surface, pre);
     const instructions = before.context ?? before.hookSpecificOutput?.additionalContext ??
       before.injectSteps?.[0]?.systemMessage?.systemMessage;
-    const marker = instructions.match(/AGENT_MEMORY_LEARNING [a-f0-9]{32}/u)[0];
+    const markerMatch = instructions.match(/AGENT_MEMORY_LEARNING [a-f0-9]{32}/u);
+    if (surface === "claude") {
+      assert.ok(markerMatch);
+      const missingId = invoke(surface, { ...pre, prompt_id: undefined });
+      const missingIdInstructions = missingId.hookSpecificOutput?.additionalContext ?? "";
+      assert.doesNotMatch(missingIdInstructions, /AGENT_MEMORY_LEARNING [a-f0-9]{32}/u);
+    }
+    const marker = markerMatch[0];
     finish(note);
     if (agy) finish(marker + " " + note, { continuationActive: true });
     assert.equal(rows().length, i);
     const marked = "A normal reply body.\n" + marker + " " + note;
+    if (surface === "codex" || surface === "claude") {
+      finish(marked, { stop_hook_active: true });
+      if (surface === "claude") {
+        finish(marked, { prompt_id: "different-prompt" });
+        finish(marked, { stop_hook_active: undefined });
+        finish(marked, { prompt_id: undefined });
+      }
+      assert.equal(rows().length, i);
+    }
     assert.deepEqual(finish(marked), agy ? { decision: "stop" } : {});
     finish(marked);
     const writes = rows();

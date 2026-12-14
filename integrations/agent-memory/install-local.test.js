@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -27,4 +30,63 @@ print(json.dumps(config))
   assert.match(managed.command, /lifecycle-hook\.js['"]? claude$/u);
   assert.equal(managed.timeout, 42);
   assert.equal(Object.hasOwn(managed, "onFailure"), false);
+});
+
+test("claude-stop installs one scoped Stop hook and preserves existing settings", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "agent-memory-claude-stop-"));
+  chmodSync(home, 0o700);
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const claude = join(home, ".claude");
+  const rollback = join(home, ".config/agent-memory-policy/rollback");
+  mkdirSync(claude, { mode: 0o700 });
+  mkdirSync(rollback, { recursive: true, mode: 0o700 });
+  const settings = join(claude, "settings.json");
+  writeFileSync(settings, JSON.stringify({
+    theme: "dark",
+    hooks: {
+      UserPromptSubmit: [{ hooks: [{ type: "command", command: "preserve prompt hook" }] }],
+      Stop: [{ hooks: [{ type: "command", command: "preserve stop hook", timeout: 9 }] }],
+    },
+  }), { mode: 0o600 });
+  const installer = fileURLToPath(new URL("./install-local.py", import.meta.url));
+  const install = () => spawnSync("python3", ["-I", installer, "claude-stop"], {
+    encoding: "utf8", timeout: 10_000,
+    env: { ...process.env, HOME: home },
+  });
+
+  const first = install();
+  assert.equal(first.status, 0, first.stderr);
+  const initial = JSON.parse(readFileSync(settings, "utf8"));
+  assert.equal(initial.theme, "dark");
+  assert.deepEqual(initial.hooks.UserPromptSubmit, [
+    { hooks: [{ type: "command", command: "preserve prompt hook" }] },
+  ]);
+  assert.equal(initial.hooks.Stop.length, 2);
+  assert.deepEqual(initial.hooks.Stop[0], {
+    hooks: [{ type: "command", command: "preserve stop hook", timeout: 9 }],
+  });
+  const managed = initial.hooks.Stop[1].hooks[0];
+  assert.equal(managed.type, "command");
+  const parsed = spawnSync("python3", ["-c", "import json,shlex,sys; print(json.dumps(shlex.split(sys.stdin.read())))"], {
+    encoding: "utf8", input: managed.command, timeout: 10_000,
+  });
+  assert.equal(parsed.status, 0, parsed.stderr);
+  assert.deepEqual(JSON.parse(parsed.stdout), [
+    spawnSync("which", ["node"], { encoding: "utf8" }).stdout.trim(),
+    join(home, ".local/lib/agent-memory-policy/lifecycle-hook.js"),
+    "claude",
+  ]);
+  assert.equal(managed.timeout, 35);
+
+  initial.hooks.Stop[1].hooks[0].onFailure = "block";
+  initial.hooks.Stop[1].hooks[0].timeout = 42;
+  writeFileSync(settings, JSON.stringify(initial), { mode: 0o600 });
+  const second = install();
+  assert.equal(second.status, 0, second.stderr);
+  const repeated = JSON.parse(readFileSync(settings, "utf8"));
+  assert.equal(repeated.hooks.Stop.length, 2);
+  assert.deepEqual(repeated.hooks.Stop[0], initial.hooks.Stop[0]);
+  assert.equal(repeated.hooks.Stop[1].hooks.length, 1);
+  assert.equal(repeated.hooks.Stop[1].hooks[0].timeout, 42);
+  assert.equal(Object.hasOwn(repeated.hooks.Stop[1].hooks[0], "onFailure"), false);
 });
