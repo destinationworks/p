@@ -1,0 +1,22 @@
+# 2026-12-15 — Coverage for standalone Agent Memory hooks
+
+- **Status:** Resolved
+- **Task/context:** Verify the Claude Code lifecycle change in `integrations/agent-memory/` against changed-line coverage and the repository test gates.
+- **Unexpected observation or failure:** `npm run test:coverage:check` passed with zero changed executable lines. Node coverage initially left the new Claude completion lines uncovered even though the subprocess lifecycle test passed.
+- **Evidence:** The changed-line checker examines TypeScript files under `packages/*/src/`; it does not measure standalone JavaScript in `integrations/`. Node's test coverage did not aggregate the lifecycle test's spawned child process. The first direct test attempt also failed because it passed the temporary home directory itself as the learning-state directory instead of the helper's `$HOME/.config/agent-memory-policy/learning` path.
+- **Approaches tried:**
+  - **Attempt:** Treat the package coverage gate's 100% result as coverage of the hook change.
+    - **Outcome:** Did not work.
+    - **Why:** The report correctly contained zero changed TypeScript executable lines and did not include the standalone JavaScript hook files.
+  - **Attempt:** Rely only on the copied-module subprocess test for Node coverage.
+    - **Outcome:** Did not work.
+    - **Why:** Coverage was collected in the parent test process and omitted the child process execution.
+  - **Attempt:** Add an in-process lifecycle test with the temporary home as the injected learning-state path.
+    - **Outcome:** Did not work.
+    - **Why:** The hook derives its default learning directory beneath the temporary home, so the test read a different directory.
+- **Root cause:** The repository's changed-line checker covers workspace TypeScript only, and the existing adapter-isolation test exercises copied hook code in a child process. The first in-process fixture also confused the temporary home with the nested learning-state directory.
+- **Resolution:** Add an in-process test that dynamically loads the hooks under a temporary home, connects `hookResponse` to `recallTurn` with a synthetic adapter, passes the returned marker to `saveLearning`, and injects the matching nested learning directory. The test verifies a single write and rejects a duplicate.
+- **Verification:** The focused Node coverage run passed 20/20. The changed Claude lifecycle lines were covered; the remaining uncovered lines reported for these modules belong to pre-existing other-surface paths. `./test.sh` and `npm run check` passed.
+- **Prevention/follow-up:** For JavaScript integration changes outside `packages/*/src/*.ts`, pair the workspace coverage gate with `node --experimental-test-coverage`; ensure coverage runs the actual changed module in-process or through an explicitly aggregated child process.
+- **Reusable learning:** A passing coverage gate with zero changed executable lines proves only that its configured file scope contains no changed lines. Check the scope and measure standalone integration code with its native coverage runner.
+- **References:** `scripts/check-changed-coverage.js`; `integrations/agent-memory/learning-lifecycle.test.js`.
