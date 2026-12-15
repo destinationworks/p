@@ -64,7 +64,16 @@ export function resolveToolDefinitionEffect(
   return resolveToolEffect(declaration, source);
 }
 
-export function resolveBuiltinToolEffect(name: string): ResolvedToolEffect | undefined {
+export function isProcessObservationArgs(args: unknown): boolean {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) return false;
+  const action = (args as Record<string, unknown>).action;
+  return action === "wait" || action === "poll";
+}
+
+export function resolveBuiltinToolEffect(name: string, args?: unknown): ResolvedToolEffect | undefined {
+  if (name === "process" && isProcessObservationArgs(args)) {
+    return resolveToolEffect(READ, "builtin");
+  }
   const declaration = BUILTIN_TOOL_EFFECTS.get(name);
   return declaration ? resolveToolEffect(declaration, "builtin") : undefined;
 }

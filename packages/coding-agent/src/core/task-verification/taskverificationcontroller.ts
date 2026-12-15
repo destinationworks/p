@@ -52,6 +52,10 @@ import {
   do_detectMutation,
 } from "./taskverificationcontroller-methods/mutation-tracking.ts";
 import {
+  activeYieldedProcessesGate,
+  activeYieldedProcessesRejection,
+} from "./taskverificationcontroller-methods/process-test-completion.ts";
+import {
   do_isAuthorizedBaselineTestMutation,
   do_readyToFinish,
   do_resolveFinalEvidence,
@@ -153,6 +157,10 @@ export class TaskVerificationController {
   }
   applyInput(input: VerificationInput | EvidenceVerificationInput): VerificationResult {
     if (this.mode === "off") return this.rejected("Task verification is disabled for this session.");
+    if (input.action === "ready_to_finish") {
+      const unsettled = activeYieldedProcessesRejection(this);
+      if (unsettled) return unsettled;
+    }
     if (this.mode === "evidence") return applyEvidenceInput(this, input);
     return applyVerificationInput(this, input as VerificationInput);
   }
@@ -184,113 +192,100 @@ export class TaskVerificationController {
   }
 
   readyToFinish(input: VerificationInput): VerificationResult {
-    return this.mode === "evidence"
-      ? readyToFinishWithEvidence(this, input as EvidenceVerificationInput)
-      : do_readyToFinish(this, input);
+    return (
+      activeYieldedProcessesRejection(this) ??
+      (this.mode === "evidence"
+        ? readyToFinishWithEvidence(this, input as EvidenceVerificationInput)
+        : do_readyToFinish(this, input))
+    );
   }
   isAuthorizedBaselineTestMutation(toolName: string, args: unknown): boolean {
     return do_isAuthorizedBaselineTestMutation(this, toolName, args);
   }
-
   resolveFinalEvidence(
     refs: readonly string[] | undefined,
-    includeFailed: boolean = false,
+    includeFailed = false,
   ): TaskVerificationEvidence[] | string {
     return do_resolveFinalEvidence(this, refs, includeFailed);
   }
-
   resolveEvidence(refs: readonly string[] | undefined): TaskVerificationEvidence[] | string {
     return do_resolveEvidence(this, refs);
   }
-
   taskText(): string {
     return do_taskText(this);
   }
-
   latestFailedVerificationEvidence(): TaskVerificationEvidence[] {
     return do_latestFailedVerificationEvidence(this);
   }
-
   finalVerificationError(action: string): string | undefined {
     return do_finalVerificationError(this, action);
   }
-
   publishGate(action: string): BeforeToolCallResult | undefined {
-    return this.mode === "evidence" ? publishGateWithEvidence(this, action) : do_publishGate(this, action);
+    return (
+      activeYieldedProcessesGate(this, action) ??
+      (this.mode === "evidence" ? publishGateWithEvidence(this, action) : do_publishGate(this, action))
+    );
   }
-
   completionGate(action: string, verificationToken?: string, filesChanged?: unknown): BeforeToolCallResult | undefined {
-    return this.mode === "evidence"
-      ? completionGateWithEvidence(this, action, verificationToken, filesChanged)
-      : do_completionGate(this, action, verificationToken);
+    return (
+      activeYieldedProcessesGate(this, action) ??
+      (this.mode === "evidence"
+        ? completionGateWithEvidence(this, action, verificationToken, filesChanged)
+        : do_completionGate(this, action, verificationToken))
+    );
   }
 
   restore(): void {
     do_restore(this);
   }
-
   persistState(): void {
     do_persistState(this);
   }
-
   formatStatus(): string {
     return this.mode === "evidence" ? formatEvidenceStatus(this) : do_formatStatus(this);
   }
   formatNextRequirement(): string {
     return this.mode === "evidence" ? formatEvidenceNextAction(this) : do_formatNextRequirement(this);
   }
-
   baselineReplayInstruction(): string {
     return do_baselineReplayInstruction(this);
   }
-
   requiredBaselineReplayDescriptor(): string | undefined {
     return do_requiredBaselineReplayDescriptor(this);
   }
-
   tryAutoFinalizeExactReplay(evidence: TaskVerificationEvidence): string | undefined {
     return do_tryAutoFinalizeExactReplay(this, evidence);
   }
-
   tryAutoFinalizeFocusedTest(evidence: TaskVerificationEvidence): string | undefined {
     return do_tryAutoFinalizeFocusedTest(this, evidence);
   }
-
   highRiskAcceptanceAudit(evidence: TaskVerificationEvidence): string | undefined {
     return do_highRiskAcceptanceAudit(this, evidence);
   }
-
   findEligibleFinalEvidence(): TaskVerificationEvidence[] | undefined {
     return do_findEligibleFinalEvidence(this);
   }
-
   finalMethodForEvidence(evidence: readonly TaskVerificationEvidence[]): FinalMethod {
     return do_finalMethodForEvidence(this, evidence);
   }
-
   formatFinalRecordGuidance(
     evidence: readonly TaskVerificationEvidence[],
     method: FinalMethod = this.finalMethodForEvidence(evidence),
   ): string {
     return do_formatFinalRecordGuidance(this, evidence, method);
   }
-
   findEvidence(predicate: (evidence: TaskVerificationEvidence) => boolean): TaskVerificationEvidence | undefined {
     return do_findEvidence(this, predicate);
   }
-
   withGuidance(message: string): string {
     return do_withGuidance(this, message);
   }
-
   blocked(message: string): BeforeToolCallResult {
     return do_blocked(this, message);
   }
-
   updated(message: string, includeGuidance: boolean = true): VerificationResult {
     return do_updated(this, message, includeGuidance);
   }
-
   rejected(message: string): VerificationResult {
     return do_rejected(this, message);
   }
