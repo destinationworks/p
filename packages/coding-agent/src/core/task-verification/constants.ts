@@ -208,12 +208,13 @@ export const READ_ONLY_PATTERN =
   /^\s*(?:pwd\b|ls\b|find\b|fd\b|rg\b|grep\b|cat\b|head\b|tail\b|stat\b|wc\b|md5\b|md5sum\b|shasum\b|sha256sum\b|git\s+(?:status|diff|show|log)\b)/iu;
 
 export const TEST_PATTERN =
-  /\b(?:vitest|jest|pytest|cargo\s+test|go\s+test|node\s+--test|bun\s+(?:run\s+)?test|npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+(?:run\s+)?test|\.\/test\.sh)\b/iu;
+  /\b(?:vitest|jest|pytest|unittest|cargo\s+test|go\s+test|node\s+--test|bun\s+(?:run\s+)?test|npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+(?:run\s+)?test|\.\/test\.sh)\b/iu;
 
 export const FOCUSED_TEST_PATTERN =
   /(?:test\/|tests\/|\.test\.[cm]?[jt]sx?|\.spec\.[cm]?[jt]sx?|--test-name-pattern\b|\s-t\s+\S+)/iu;
 
-export const TEST_PATH_PATTERN = /(?:^|\/)(?:test|tests|__tests__)(?:\/|$)|\.(?:test|spec)\.[^/]+$/iu;
+export const TEST_PATH_PATTERN =
+  /^(?!.*(?:^|\/)(?:__pycache__|\.(?:pytest|mypy|ruff)_cache)(?:\/|$))(?:(?:.*\/)?(?:test|tests|__tests__)(?:\/|$)|.*\.(?:test|spec)\.[^/]+$)/iu;
 
 export const TEST_REQUEST_PATTERN =
   /\b(?:run|execute|add|write|include|pass|rerun)?\s*(?:the\s+)?(?:focused\s+|full\s+|unit\s+|integration\s+|regression\s+)?tests?\b|(?:запуст|добав|напис|прогон|покр)[^\n.]{0,30}\bтест/iu;

@@ -120,6 +120,51 @@ describe("task verification ANSI output parsing and color flags", () => {
     ).toEqual([]);
   });
 
+  it("accepts non-hiding reporter flags while keeping summary-hiding or invalid reporter flags vacuous", () => {
+    for (const args of [
+      ["tests/library.test.js", "--reporter=verbose"],
+      ["tests/library.test.js", "--reporter", "verbose"],
+      ["tests/library.test.js", "--reporter=default"],
+      ["tests/library.test.js", "--reporter", "default"],
+      ["tests/library.test.js", "--reporter=basic"],
+      ["tests/library.test.js", "--reporter", "basic"],
+      ["--reporter", "verbose", "tests/library.test.js"],
+    ]) {
+      const invocation = javascriptInvocation(args);
+      expect(testInvocationSelection(invocation), args.join(" ")).toEqual({
+        broad: false,
+        pathGlobs: [],
+        pathSelectors: ["tests/library.test.js"],
+        testNames: [],
+        vacuous: false,
+      });
+      expect(focusedRequirementSelectors(invocation), args.join(" ")).toEqual(["library.test.js"]);
+      expect(unsupportedTestOptions(invocation), args.join(" ")).toEqual([]);
+    }
+
+    expect(testInvocationSelection(javascriptInvocation(["--reporter=verbose"]))).toEqual({
+      broad: true,
+      pathGlobs: [],
+      pathSelectors: [],
+      testNames: [],
+      vacuous: false,
+    });
+
+    for (const [args, expectedUnsupported] of [
+      [["tests/library.test.js", "--reporter=dot"], ["--reporter=dot"]],
+      [["tests/library.test.js", "--reporter", "dot"], ["--reporter"]],
+      [["tests/library.test.js", "--reporter=silent"], ["--reporter=silent"]],
+      [["tests/library.test.js", "--reporter=json"], ["--reporter=json"]],
+      [["tests/library.test.js", "--reporter=invalid"], ["--reporter=invalid"]],
+      [["tests/library.test.js", "--reporter"], ["--reporter"]],
+    ] as const) {
+      const invocation = javascriptInvocation([...args]);
+      expect(testInvocationSelection(invocation), args.join(" ")).toMatchObject({ broad: false, vacuous: true });
+      expect(focusedRequirementSelectors(invocation), args.join(" ")).toBeUndefined();
+      expect(unsupportedTestOptions(invocation), args.join(" ")).toEqual([...expectedUnsupported]);
+    }
+  });
+
   it("strips ANSI codes before summarizing long output and detecting missing-script failures", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "p-ansi-missing-script-"));
     workspaces.push(cwd);

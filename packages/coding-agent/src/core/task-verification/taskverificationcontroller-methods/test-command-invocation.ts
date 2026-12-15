@@ -1,6 +1,7 @@
 import { tokenizeShellCommands } from "../git-command-classification.ts";
 import { focusedShellInvocation } from "./focused-shell-command.ts";
 import { npxPackageSelectionsAreNpm } from "./npx-package-selection.ts";
+import { pythonTestInvocation } from "./python-unittest-invocation.ts";
 
 export type TestEcosystem = "go" | "javascript" | "project" | "python" | "rust";
 
@@ -216,12 +217,7 @@ function directTestInvocation(words: readonly string[]): TestCommandInvocation |
       : undefined;
   }
   if (executable === "python" || executable === "python3") {
-    const moduleIndex = words.findIndex(
-      (word, index) => index > 0 && word === "-m" && ["pytest", "unittest"].includes(words[index + 1] ?? ""),
-    );
-    return moduleIndex >= 0
-      ? { args: words.slice(moduleIndex + 2), allowsBareName: false, ecosystem: "python", workingDirectories: [] }
-      : undefined;
+    return pythonTestInvocation(words);
   }
   if (executable !== "node") return undefined;
   const nodeTestIndex = words.indexOf("--test");
