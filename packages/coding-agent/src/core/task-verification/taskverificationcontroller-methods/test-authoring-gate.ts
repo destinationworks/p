@@ -4,7 +4,7 @@ import type {
   BeforeToolCallContext,
   BeforeToolCallResult,
 } from "@dst0/p-agent-core";
-import { TEST_OPT_OUT_PATTERN, TEST_REQUEST_PATTERN } from "../constants.ts";
+import { TEST_OPT_OUT_PATTERN } from "../constants.ts";
 import { tokenizeShellCommands } from "../git-command-classification.ts";
 import type { TaskVerificationController } from "../taskverificationcontroller.ts";
 import { MAX_UNVERIFIED_TEST_PATHS } from "../test-authoring-state-validation.ts";
@@ -21,7 +21,8 @@ import { captureTestWorkspaceSnapshot, changedTestPaths } from "./test-workspace
 
 const TEST_REQUIRED_PATTERN =
   /\b(?:never|do not|don't|dont)\s+(?:skip|avoid)\s+(?:the\s+)?tests?\b|\b(?:never|do not|don't|dont)\s+(?:finish|complete|ship|publish)\b[^\n.;]{0,80}\bwithout\b[^\n.;]{0,30}\btests?\b/iu;
-const TEST_VERIFICATION_REQUEST_PATTERN = /\b(?:run|execute|rerun)\b[^\n.;]{0,40}\btests?\b/iu;
+const TEST_VERIFICATION_REQUEST_PATTERN =
+  /\b(?:run|execute|rerun|pass)\b[^\n.;]{0,40}\btests?\b|(?:запуст|прогон)[^\n.;]{0,30}\bтест/iu;
 
 export function reserveTestMutation(
   self: TaskVerificationController,
@@ -99,6 +100,7 @@ export async function settleWorkspaceTestMutations(
   if (!before || !after) {
     // An unbounded snapshot creates test debt only for a detected mutation, never for a mere attempt.
     if (!detectedMutation) return { mutated: false };
+    if (testVerificationOptedOut(self)) return { mutated: true };
     self.state = { ...self.state, unverifiedTestPathOverflow: true };
     return {
       guidance:
@@ -108,6 +110,7 @@ export async function settleWorkspaceTestMutations(
   }
   const changed = changedTestPaths(before, after);
   if (changed.length === 0) return { mutated: false };
+  if (testVerificationOptedOut(self)) return { mutated: true };
   const allPending = [...new Set([...(self.state.unverifiedTestPaths ?? []), ...changed])];
   const overflow = self.state.unverifiedTestPathOverflow === true || allPending.length > MAX_UNVERIFIED_TEST_PATHS;
   const pending = allPending.slice(0, MAX_UNVERIFIED_TEST_PATHS);
@@ -149,11 +152,18 @@ export function clearVerifiedTestPaths(
   ) {
     return `The successful-looking command did not clear changed-test debt because "npx node" is not a supported direct test runner. Run the same direct Node test command after removing the "npx" prefix so it starts with "node" and selects: ${unsupportedNpxPaths.join(", ")}.`;
   }
+  const hasPendingDebt = pending.length > 0 || self.state.unverifiedTestPathOverflow === true;
+  if (!hasPendingDebt || evidence.isError || !isShellTool(evidence.toolName)) {
+    return undefined;
+  }
+  if (!invocation) {
+    return !testVerificationOptedOut(self) &&
+      commandContainsTestInvocation(evidence.descriptor) &&
+      hasPositivePassingTestResult(fullOutput)
+      ? "The passing test output did not clear changed-test debt because piping (`|`), chaining shell statements (such as `; echo ...` or `&&`), or other shell wrappers/redirections prevent verifying the test runner's direct exit status. Rerun the test command directly without pipes, wrappers, or trailing commands."
+      : undefined;
+  }
   if (
-    (pending.length === 0 && !self.state.unverifiedTestPathOverflow) ||
-    evidence.isError ||
-    !isShellTool(evidence.toolName) ||
-    !invocation ||
     !started ||
     started.mutationRevision !== self.state.mutationRevision ||
     started.mutationAttemptRevision !== self.mutationAttemptRevision
@@ -228,7 +238,9 @@ export function appendTestMutationGuidance(
   guidance: string | undefined,
 ): AfterToolCallResult | undefined {
   if (!guidance) return previousResult;
-  const content = [...(previousResult?.content ?? context.result.content), { type: "text" as const, text: guidance }];
+  const existing = previousResult?.content ?? context.result.content;
+  const text = trailingTextNeedsNewline(existing) ? `\n${guidance}` : guidance;
+  const content = [...existing, { type: "text" as const, text }];
   return {
     content,
     isError: previousResult?.isError ?? context.isError,
@@ -256,17 +268,26 @@ function mutationTestPaths(self: TaskVerificationController, context: BeforeTool
   ];
 }
 
-function testVerificationOptedOut(self: TaskVerificationController): boolean {
+function trailingTextNeedsNewline(content: AfterToolCallContext["result"]["content"]): boolean {
+  for (let index = content.length - 1; index >= 0; index--) {
+    const part = content[index]!;
+    if (part.type !== "text") return false;
+    if (part.text.length > 0) return !part.text.endsWith("\n");
+  }
+  return false;
+}
+
+export function testVerificationOptedOut(self: TaskVerificationController): boolean {
   const prompts = self.state.taskPrompts?.length
     ? self.state.taskPrompts.map((prompt) => prompt.text)
     : [self.state.taskContext ?? self.latestUserPrompt];
   for (let promptIndex = prompts.length - 1; promptIndex >= 0; promptIndex--) {
-    const clauses = prompts[promptIndex]!.split(/[\n.;!?]+/u);
+    const clauses = prompts[promptIndex]!.split(/(?:[\n;!?]+|\.(?=\s|$))/u);
     for (let clauseIndex = clauses.length - 1; clauseIndex >= 0; clauseIndex--) {
       const clause = clauses[clauseIndex]!;
       if (TEST_REQUIRED_PATTERN.test(clause)) return false;
       if (TEST_OPT_OUT_PATTERN.test(clause)) return true;
-      if (TEST_VERIFICATION_REQUEST_PATTERN.test(clause) || TEST_REQUEST_PATTERN.test(clause)) return false;
+      if (TEST_VERIFICATION_REQUEST_PATTERN.test(clause)) return false;
     }
   }
   return false;

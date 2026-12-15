@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -61,6 +61,49 @@ describe("task-verification readiness lifecycle", () => {
 
     harness.controller.state = stable;
     expect(await ready(harness, ["known regression remains"])).toContain("cannot pass with unresolved_failures");
+  });
+
+  it("honors test opt-out with real test writes, opt-out-first prompts, and revocation", async () => {
+    const harness = createWorkspaceHarness();
+    await sendPrompt(harness, "Do not run the tests. Add test/feature.test.ts for feature.test.ts.");
+    await recordChecklist(harness, "test/feature.test.ts contains the requested test");
+    const testArgs = { path: "test/feature.test.ts", content: "test('ok', () => {});\n" };
+    const testCall = evidenceToolCall("write", testArgs);
+    expect(await beforeEvidenceTool(harness.agent, "write", testArgs, testCall)).toBeUndefined();
+    mkdirSync(join(harness.cwd, "test"), { recursive: true });
+    writeFileSync(join(harness.cwd, testArgs.path), testArgs.content);
+    const writeOutput = await afterEvidenceTool(harness.agent, "write", testArgs, "wrote test", testCall);
+    expect(writeOutput).not.toContain("Run a direct successful");
+    expect(harness.controller.currentState.unverifiedTestPaths).toEqual([]);
+    await afterEvidenceTool(harness.agent, "read", { path: "test/feature.test.ts" }, testArgs.content);
+    expect(await ready(harness)).toContain("verification_token:");
+
+    const priorDebt = createWorkspaceHarness();
+    await sendPrompt(priorDebt, "Add test/existing.test.ts.");
+    await recordChecklist(priorDebt, "test/existing.test.ts exists");
+    const existingArgs = { path: "test/existing.test.ts", content: "test('a', () => {});\n" };
+    const existingCall = evidenceToolCall("write", existingArgs);
+    await beforeEvidenceTool(priorDebt.agent, "write", existingArgs, existingCall);
+    mkdirSync(join(priorDebt.cwd, "test"), { recursive: true });
+    writeFileSync(join(priorDebt.cwd, existingArgs.path), existingArgs.content);
+    await afterEvidenceTool(priorDebt.agent, "write", existingArgs, "wrote test", existingCall);
+    expect(priorDebt.controller.currentState.unverifiedTestPaths).toEqual(["test/existing.test.ts"]);
+    await afterEvidenceTool(priorDebt.agent, "read", { path: "test/existing.test.ts" }, existingArgs.content);
+
+    await sendPrompt(priorDebt, "Do not run the tests for existing.test.ts.");
+    await recordChecklist(priorDebt, "test/existing.test.ts exists");
+    expect(await ready(priorDebt)).toContain("verification_token:");
+    const token = priorDebt.controller.currentState.readiness?.token;
+    expect(
+      priorDebt.controller.completionGate("finish successfully", token, ["test/existing.test.ts"]),
+    ).toBeUndefined();
+
+    await sendPrompt(priorDebt, "Actually, run the tests before finishing.");
+    expect(priorDebt.controller.publishGate("finish successfully")?.reason).toContain("Changed tests still need");
+    expect(
+      priorDebt.controller.completionGate("finish successfully", token, ["test/existing.test.ts"])?.reason,
+    ).toContain("Changed tests still need");
+    expect(await ready(priorDebt)).toContain("Changed tests still need a direct successful test run");
   });
 
   it("binds completion to the exact readiness token, effect hash, checklist, and latest verification", async () => {
