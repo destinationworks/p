@@ -3,12 +3,12 @@ import { lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { callMemory } from "./adapter.js";
-import { antigravityAnswer } from "./antigravity-answer.js";
+import { antigravityCompletion } from "./antigravity-answer.js";
 import { readPrivateFile } from "./private-io.js";
 import { safeLearning } from "./learning-content.js";
 import { isProjectId } from "./project-policy.js";
 
-const DEFAULT_STATE = join(homedir(), ".config/agent-memory-policy/learning");
+const learningDirectory = () => join(homedir(), ".config/agent-memory-policy/learning");
 const MAX_AGE = 24 * 60 * 60 * 1000;
 
 const hash = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -30,20 +30,21 @@ function turnFile(state, surface, session, turn) {
 
 export function invalidateAntigravityTurn(session) {
   if (validId(session)) {
-    protect(DEFAULT_STATE);
-    rmSync(turnFile(DEFAULT_STATE, "antigravity", session, "current"), { force: true });
+    const state = learningDirectory();
+    protect(state);
+    rmSync(turnFile(state, "antigravity", session, "current"), { force: true });
   }
 }
 
-export function learningInstruction({ surface, session, turn, cwd }, { project, generation }, state = DEFAULT_STATE) {
-  if (!["codex", "claude", "antigravity", "orust"].includes(surface) || !isProjectId(project) ||
+export function learningInstruction({ surface, session, turn, cwd, stepKey }, { project, generation }, state = learningDirectory()) {
+  if (!["codex", "claude", "antigravity", "orust", "p"].includes(surface) || !isProjectId(project) ||
     !validGeneration(generation) || !validId(session) || !validId(turn)) return "";
   protect(state);
   const file = turnFile(state, surface, session, turn);
   const nonce = randomBytes(16).toString("hex");
   const candidate = file + "." + nonce;
   try {
-    writeFileSync(candidate, JSON.stringify({ cwd, project, generation, nonce, turn, time: Date.now() }), {
+    writeFileSync(candidate, JSON.stringify({ cwd, project, generation, nonce, turn, stepKey, time: Date.now() }), {
       flag: "wx", mode: 0o600,
     });
     renameSync(candidate, file);
@@ -58,8 +59,11 @@ export function learningInstruction({ surface, session, turn, cwd }, { project, 
   ].join("\n");
 }
 
-function completion(surface, input) {
+function completion(surface, input, home) {
   if (surface === "codex" && input.hook_event_name === "Stop" && input.stop_hook_active === false) {
+    return { session: input.session_id, turn: input.turn_id, answer: input.last_assistant_message };
+  }
+  if (surface === "p" && input.hook_event_name === "Stop" && input.stop_hook_active === false) {
     return { session: input.session_id, turn: input.turn_id, answer: input.last_assistant_message };
   }
   if (surface === "claude" && input.hook_event_name === "Stop" && input.stop_hook_active === false) {
@@ -69,15 +73,16 @@ function completion(surface, input) {
     return { session: input.session_id, turn: input.turn_id, answer: input.last_assistant_message };
   }
   if (surface === "antigravity" && input.hookEventName === "Stop" && input.continuationActive === false) {
-    const answer = antigravityAnswer(input);
-    return { session: input.conversationId, turn: "current", answer };
+    const completed = antigravityCompletion(input, home);
+    return { session: input.conversationId, turn: "current", stepKey: completed?.stepKey, answer: completed?.answer };
   }
   return {};
 }
 
-export function saveLearning(surface, input, { state = DEFAULT_STATE, call = callMemory } = {}) {
+export function saveLearning(surface, input, { state = learningDirectory(), call = callMemory, home = homedir() } = {}) {
   try {
-    const { session, turn, answer } = completion(surface, input);
+    const completed = completion(surface, input, home);
+    const { session, turn, answer, stepKey } = completed;
     if (typeof answer !== "string" || answer.length > 256 * 1024) return false;
     const line = answer.trimEnd().split(/\r?\n/u).at(-1);
     const match = /^AGENT_MEMORY_LEARNING ([a-f0-9]{32}) (.+)$/u.exec(line);
@@ -86,6 +91,7 @@ export function saveLearning(surface, input, { state = DEFAULT_STATE, call = cal
     const file = turnFile(state, surface, session, turn);
     const bound = JSON.parse(readPrivateFile(file, 8192, true));
     if (bound.cwd !== input.cwd || bound.turn !== turn || bound.nonce !== nonce ||
+      (surface === "antigravity" && (!stepKey || bound.stepKey !== stepKey)) ||
       Date.now() - bound.time > MAX_AGE || !isProjectId(bound.project) ||
       !validGeneration(bound.generation)) return false;
     // Claim before sending. A timeout can hide a committed write, so repeated

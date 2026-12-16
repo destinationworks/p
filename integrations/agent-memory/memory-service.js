@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { safeLearning } from "./learning-content.js";
 import { canForget, canRead, effectiveProject, isProjectId } from "./project-policy.js";
+import { extractQueryUnits, hasMinimumQuerySignal, indexDocumentTokens } from "./query-terms.js";
 
 const PREFIX = "agent-memory-policy-v1:";
 const TYPES = new Set(["fact", "pattern", "preference", "architecture", "bug", "workflow"]);
@@ -9,10 +10,7 @@ const PAGE_LIMIT = 64;
 const MAX_PAGES = 512;
 const MAX_CONTENT = 2000;
 
-function words(text) {
-  return new Set(text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu) ?? []);
-}
-
+const RECOVERED_HEADER_RE = /^Recovered Codex memory source:\s*([^\n]+?)(?:\s+\(chunk\s+\d+\/\d+\))?\r?\n+/iu;
 function decodeContent(content) {
   if (!content.startsWith(PREFIX)) return content;
   const [nonce, encoded, extra] = content.slice(PREFIX.length).split(".");
@@ -20,24 +18,62 @@ function decodeContent(content) {
   return Buffer.from(encoded, "base64url").toString("utf8");
 }
 
-function scoredMemory(record, terms) {
-  if (typeof record.content !== "string" || typeof record.id !== "string" || !ID.test(record.id)) return undefined;
-  const content = decodeContent(record.content).trim();
-  if (!content) return undefined;
-  const document = words(content);
-  const score = Array.from(terms).filter((term) => document.has(term)).length;
-  return score ? { id: record.id, content: content.slice(0, MAX_CONTENT), score } : undefined;
+function cleanRecoveredBody(decoded) {
+  return decoded
+    .replace(RECOVERED_HEADER_RE, "")
+    .replace(/\bcwd=(?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s`'")]+)[`'")\],;:]*/gu, " ")
+    .trim();
 }
 
-async function search({ backend, policy, project, query, limit }) {
+function recordTimestamp(record) {
+  const raw = record.updatedAt ?? record.createdAt;
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    return raw < 1e11 ? raw * 1000 : raw;
+  }
+  if (typeof raw !== "string") return 0;
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  if (/^\d{10,16}$/u.test(trimmed)) {
+    const num = Number(trimmed);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return trimmed.length <= 10 ? num * 1000 : num;
+  }
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function unitTermFrequency(tfMap, unit) {
+  if (!unit.isCompound) return tfMap.get(unit.raw) ?? 0;
+  const exact = tfMap.get(unit.raw) ?? 0;
+  if (exact > 0) return exact * 1.25;
+  if (unit.parts.length >= 2 && unit.parts.every((part) => (tfMap.get(part) ?? 0) > 0)) {
+    return Math.min(...unit.parts.map((part) => tfMap.get(part) ?? 0));
+  }
+  return 0;
+}
+
+async function search({ backend, policy, project, query, limit, purpose, scope }) {
   if (typeof query !== "string" || query.length > 512 || !query.trim() ||
-    !Number.isInteger(limit) || limit < 1 || limit > 10) throw new Error("Invalid memory search");
-  const terms = words(query);
-  if (!terms.size) return { results: [] };
+    !Number.isInteger(limit) || limit < 1 || limit > 10 ||
+    (purpose !== undefined && purpose !== "auto_recall" && purpose !== "manual") ||
+    (scope !== undefined && scope !== "project" && scope !== "all")) {
+    throw new Error("Invalid memory search");
+  }
+
+  const autoRecall = purpose === "auto_recall";
+
+  const queryUnits = autoRecall
+    ? extractQueryUnits(query)
+    : [...new Set(query.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu) ?? [])].map(raw => ({ raw }));
+  if (!queryUnits.length) return { results: [] };
+  if (autoRecall && !hasMinimumQuerySignal(queryUnits)) return { results: [] };
 
   const seen = new Set();
-  const best = new Map();
+  const docs = [];
   let total;
+  let totalDocLen = 0;
+
   for (let page = 0; page < MAX_PAGES; page++) {
     const offset = page * PAGE_LIMIT;
     const params = new URLSearchParams({ latest: "true", limit: String(PAGE_LIMIT), offset: String(offset) });
@@ -53,22 +89,106 @@ async function search({ backend, policy, project, query, limit }) {
         throw new Error("Agent Memory page did not provide a stable record set");
       }
       seen.add(record.id);
+      if (!ID.test(record.id) || typeof record.content !== "string") continue;
       if (!canRead(policy, project, record)) continue;
-      const result = scoredMemory(record, terms);
-      if (!result) continue;
-      best.set(result.id, result);
-      if (best.size > limit) {
-        const worst = [...best.values()].sort(compare).pop();
-        best.delete(worst.id);
+
+      const owned = canForget(policy, project, record);
+      if (scope === "project" && !owned) continue;
+      const isV1 = record.content.startsWith(PREFIX);
+      const decoded = decodeContent(record.content).trim();
+      if (!decoded) continue;
+
+      const sourceKind = isV1 ? "v1"
+        : decoded.startsWith("Recovered Codex memory source:") ? "recovered" : "raw";
+      const sourceWeight = sourceKind === "v1" ? 1.5 : sourceKind === "recovered" ? 0.55 : 1.0;
+      const bodyText = sourceKind === "recovered" ? cleanRecoveredBody(decoded) : decoded;
+      if (!bodyText) continue;
+
+      const { tf, length } = autoRecall ? indexDocumentTokens(bodyText) : {
+        tf: new Map((bodyText.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu) ?? []).map(term => [term, 1])),
+        length: 1,
+      };
+      if (length === 0) continue;
+
+      docs.push({
+        id: record.id,
+        content: bodyText.slice(0, MAX_CONTENT),
+        ts: recordTimestamp(record),
+        sourceWeight,
+        owned,
+        frequencies: queryUnits.map(unit => unitTermFrequency(tf, unit)),
+        length,
+      });
+      totalDocLen += length;
+    }
+    if (seen.size === total) break;
+    if (page === MAX_PAGES - 1) throw new Error("Agent Memory result scan exceeded its limit");
+  }
+
+  if (!docs.length) return { results: [] };
+
+  const N = docs.length;
+  const avgdl = Math.max(1, totalDocLen / N);
+  const k1 = 1.2;
+  const b = 0.75;
+
+  const idfs = queryUnits.map((_, index) => {
+    let df = 0;
+    for (const doc of docs) {
+      if (doc.frequencies[index] > 0) df++;
+    }
+    return Math.log(1 + (N - df + 0.5) / (df + 0.5));
+  });
+  const totalIdf = idfs.reduce((sum, v) => sum + v, 0);
+  if (totalIdf <= 0) return { results: [] };
+
+  const nowMs = Date.now();
+  const candidates = [];
+
+  for (const doc of docs) {
+    let matchedUnits = 0;
+    let matchedIdf = 0;
+    let rawBm25 = 0;
+    const lenNorm = 1 - b + b * (doc.length / avgdl);
+
+    for (let i = 0; i < queryUnits.length; i++) {
+      const idf = idfs[i];
+      const tf = doc.frequencies[i];
+      if (tf > 0) {
+        matchedUnits++;
+        matchedIdf += idf;
+        rawBm25 += idf * ((tf * (k1 + 1)) / (tf + k1 * lenNorm));
       }
     }
-    if (seen.size === total) return { results: [...best.values()].sort(compare) };
+
+    if (matchedUnits < (autoRecall ? Math.min(2, queryUnits.length) : 1)) continue;
+    const coverage = matchedIdf / totalIdf;
+    const normBm25 = rawBm25 / totalIdf;
+    const ageDays = doc.ts > 0 ? Math.max(0, (nowMs - doc.ts) / 86400000) : 365;
+    const recencyBoost = 1 + 0.25 * Math.exp(-ageDays / 30);
+    const scopeBoost = doc.owned ? 1.35 : 1.0;
+    const score = normBm25 * doc.sourceWeight * scopeBoost * recencyBoost;
+
+    if (autoRecall) {
+      if (coverage < 0.45 || score < 0.45) continue;
+    }
+
+    candidates.push({
+      id: doc.id,
+      content: doc.content,
+      score: autoRecall ? Math.round(score * 10000) / 10000 : matchedUnits,
+      ts: autoRecall ? doc.ts : 0,
+    });
   }
-  throw new Error("Agent Memory result scan exceeded its limit");
+
+  candidates.sort(compare);
+  return {
+    results: candidates.slice(0, limit).map(({ id, content, score }) => ({ id, content, score })),
+  };
 }
 
 function compare(a, b) {
-  return b.score - a.score || a.id.localeCompare(b.id);
+  return b.score - a.score || b.ts - a.ts || a.id.localeCompare(b.id);
 }
 
 export async function operate({ backend, policy, project: suppliedProject, workspace, operation, args, generation }) {
@@ -83,7 +203,15 @@ export async function operate({ backend, policy, project: suppliedProject, works
     return { healthy, mode: policy.projects.get(project) ?? "shared" };
   }
   if (operation === "search") {
-    return search({ backend, policy, project, query: args.query, limit: args.limit ?? 5 });
+    return search({
+      backend,
+      policy,
+      project,
+      query: args.query,
+      limit: args.limit ?? 5,
+      purpose: args.purpose,
+      scope: args.scope,
+    });
   }
   if (operation === "learn") {
     if (suppliedProject !== args.project || project !== args.project || typeof generation !== "string" ||

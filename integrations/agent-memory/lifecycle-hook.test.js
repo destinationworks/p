@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { normalizeOrigin, resolveProject } from "./adapter.js";
 import { hookResponse } from "./lifecycle-hook.js";
@@ -11,7 +11,7 @@ import { recallTurn } from "./session-context.js";
 const synthetic = "SYNTHETIC_SCOPE_FACT";
 const input = { cwd: "/synthetic/workspace", prompt: "find synthetic fact", session_id: "session" };
 
-test("host hooks inject before model execution and omit memory on a failed policy lookup", () => {
+test("host hooks inject before model execution and omit memory on a failed policy lookup", (t) => {
   const recall = (received) => {
     assert.equal(received.session, "session");
     assert.equal(received.cwd, input.cwd);
@@ -23,14 +23,28 @@ test("host hooks inject before model execution and omit memory on a failed polic
     assert.equal(hookResponse(surface, event, recall).hookSpecificOutput.additionalContext, synthetic);
     assert.deepEqual(hookResponse(surface, event, failure), {});
   }
-  const agy = { ...input, hookEventName: "PreInvocation", invocationNum: 0 };
-  assert.equal(hookResponse("antigravity", agy, recall).injectSteps[0].systemMessage.systemMessage, synthetic);
-  assert.deepEqual(hookResponse("antigravity", agy, failure), {});
-  assert.deepEqual(hookResponse("antigravity", { ...agy, invocationNum: 1 }, (request) => {
-    assert.equal(request.prompt, "");
+  const agyHome = mkdtempSync(join(tmpdir(), "agent-memory-antigravity-hook-"));
+  t.after(() => rmSync(agyHome, { recursive: true, force: true }));
+  const conversationId = "22222222-3333-4444-8555-666666666666";
+  const transcriptPath = join(agyHome, ".gemini/antigravity/brain", conversationId, ".system_generated/logs/transcript.jsonl");
+  mkdirSync(dirname(transcriptPath), { recursive: true });
+  writeFileSync(transcriptPath, JSON.stringify({ type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE",
+    step_index: 1, content: input.prompt }) + "\n");
+  const agy = { hookEventName: "PreInvocation", invocationNum: 0, cwd: agyHome, workspacePaths: [agyHome],
+    conversationId, transcriptPath, lastUserInput: input.prompt };
+  const agyRecall = (received) => {
+    assert.equal(received.session, conversationId);
+    assert.equal(received.cwd, agyHome);
+    return synthetic;
+  };
+  assert.equal(hookResponse("antigravity", agy, agyRecall, agyHome).injectSteps[0].systemMessage.systemMessage, synthetic);
+  assert.deepEqual(hookResponse("antigravity", agy, failure, agyHome), {});
+  let recalled = false;
+  assert.deepEqual(hookResponse("antigravity", { ...agy, invocationNum: 1 }, () => {
+    recalled = true;
     return "";
-  }), {});
-  assert.deepEqual(hookResponse("antigravity", { ...agy, invocationNum: 1 }, failure), {});
+  }, agyHome), {});
+  assert.equal(recalled, false);
   for (const surface of ["p", "orust"]) {
     assert.deepEqual(hookResponse(surface, input, recall), { ok: true, context: synthetic });
     assert.deepEqual(hookResponse(surface, input, failure), { ok: true, context: "" });
@@ -47,25 +61,25 @@ test("resumed sessions reject a changed project or policy generation independent
     received.push({ cwd, operation, args });
     return { generation, project, results: [{ id: "one", content: synthetic }] };
   };
-  const surface = { ...input, surface: "codex", session: "session", prompt: "find synthetic secret=abcdef test@example.test" };
-  assert.match(recallTurn(surface, call, work), /SYNTHETIC_SCOPE_FACT/u);
-  assert.equal(received[0].args.query, "find synthetic");
+  const surface = { ...input, surface: "codex", session: "session", prompt: "quartz cache" };
+  assert.match(recallTurn({ ...surface, turn: "turn-1" }, call, work), /SYNTHETIC_SCOPE_FACT/u);
+  assert.equal(received[0].args.query, "quartz cache");
   assert.equal(received[0].operation, "search");
-  assert.match(recallTurn(surface, call, work), /SYNTHETIC_SCOPE_FACT/u);
+  assert.equal(recallTurn({ ...surface, turn: "turn-1" }, call, work), "");
   project = "git:github.com/example/other";
-  assert.equal(recallTurn(surface, call, work), "");
-  assert.match(recallTurn({ ...surface, session: "other" }, call, work), /SYNTHETIC_SCOPE_FACT/u);
+  assert.equal(recallTurn({ ...surface, turn: "turn-2" }, call, work), "");
+  assert.match(recallTurn({ ...surface, session: "other", turn: "turn-1" }, call, work), /SYNTHETIC_SCOPE_FACT/u);
   project = "git:github.com/example/test";
-  assert.match(recallTurn(surface, call, work), /SYNTHETIC_SCOPE_FACT/u);
+  assert.match(recallTurn({ ...surface, turn: "turn-3" }, call, work), /SYNTHETIC_SCOPE_FACT/u);
   generation = "b".repeat(64);
-  assert.equal(recallTurn(surface, call, work), "");
-  assert.match(recallTurn({ ...surface, session: "fresh" }, call, work), /SYNTHETIC_SCOPE_FACT/u);
-  const longTerms = Array.from({ length: 24 }, () => "мультиагентнаяархитектура").join(" ");
-  recallTurn({ ...surface, session: "long", prompt: longTerms }, call, work);
+  assert.equal(recallTurn({ ...surface, turn: "turn-4" }, call, work), "");
+  assert.match(recallTurn({ ...surface, session: "fresh", turn: "turn-1" }, call, work), /SYNTHETIC_SCOPE_FACT/u);
+  const longTerms = Array.from({ length: 24 }, (_, index) => "architecturecomponent" + String(index).padStart(2, "0")).join(" ");
+  recallTurn({ ...surface, session: "long", turn: "long-turn", prompt: longTerms }, call, work);
   assert.ok(received.at(-1).args.query.length <= 512);
   const redirected = join(work, "symlink");
   symlinkSync(work, redirected);
-  assert.equal(recallTurn({ ...surface, session: "fresh" }, call, redirected), "");
+  assert.equal(recallTurn({ ...surface, session: "fresh", turn: "redirected" }, call, redirected), "");
 });
 
 test("canonical workspace IDs match across Git origin transport forms", () => {

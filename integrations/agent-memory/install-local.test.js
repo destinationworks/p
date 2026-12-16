@@ -1,10 +1,63 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { brotliDecompressSync } from "node:zlib";
+
+test("runtime upgrades preflight dependencies and targets, then retain recoverable private backups", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "agent-memory-runtime-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const lib = join(home, ".local/lib/agent-memory-policy");
+  const extension = join(lib, "p-extension/index.ts");
+  const hook = join(lib, "lifecycle-hook.js");
+  const rollback = join(home, ".config/agent-memory-policy/rollback");
+  const profile = join(home, ".config/agent-memory-policy/orust-client.json");
+  const previousProfile = JSON.stringify({ node: "/old/node", hook: "/old/hook", preserve: "custom" });
+  const installer = fileURLToPath(new URL("./install-local.py", import.meta.url));
+  const install = () => spawnSync("python3", ["-I", installer, "runtime"], {
+    encoding: "utf8", timeout: 15_000, env: { ...process.env, HOME: home },
+  });
+  mkdirSync(join(lib, "p-extension"), { recursive: true, mode: 0o700 });
+  writeFileSync(hook, "prior lifecycle hook", { mode: 0o600 });
+  const missing = install();
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /TypeBox/);
+  assert.equal(readFileSync(hook, "utf8"), "prior lifecycle hook");
+  writeFileSync(profile, previousProfile, { mode: 0o600 });
+  mkdirSync(join(home, ".p/install/current/node_modules/typebox"), { recursive: true });
+  symlinkSync(hook, extension);
+  const priorFiles = readdirSync(lib, { recursive: true }).sort();
+  assert.deepEqual(readdirSync(rollback), []);
+  const unsafe = install();
+  assert.notEqual(unsafe.status, 0);
+  assert.match(unsafe.stderr, /symlink/);
+  assert.deepEqual(readdirSync(lib, { recursive: true }).sort(), priorFiles);
+  assert.deepEqual(readdirSync(rollback), []);
+  assert.equal(readFileSync(profile, "utf8"), previousProfile);
+  assert.equal(readFileSync(hook, "utf8"), "prior lifecycle hook");
+  rmSync(extension);
+  writeFileSync(extension, "prior extension", { mode: 0o600 });
+  const result = install();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(profile)), {
+    node: spawnSync("which", ["node"], { encoding: "utf8" }).stdout.trim(), hook, preserve: "custom",
+  });
+  for (const [target, source] of [[hook, "lifecycle-hook.js"], [extension, "p-extension.ts"],
+    [join(lib, "query-stop-words.js"), "query-stop-words.js"]]) {
+    assert.deepEqual(readFileSync(target), readFileSync(new URL(source, import.meta.url)));
+  }
+  const retained = readdirSync(rollback).sort();
+  assert.deepEqual(retained.map(name => {
+    const path = join(rollback, name);
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    return brotliDecompressSync(readFileSync(path)).toString();
+  }).sort(), ["prior extension", "prior lifecycle hook", previousProfile].sort());
+  assert.equal(install().status, 0);
+  assert.deepEqual(readdirSync(rollback).sort(), retained);
+});
 
 test("Claude upgrades remove only the managed blocking flag and remain idempotent", () => {
   const installer = fileURLToPath(new URL("./install-local.py", import.meta.url));

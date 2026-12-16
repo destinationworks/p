@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { hookResponse } from "./lifecycle-hook.js";
+import { saveLearning } from "./learning-hook.js";
+import { recallTurn } from "./session-context.js";
 
 test("Claude lifecycle correlates prompt_id and saves one marked learning in-process", async (t) => {
   const state = mkdtempSync(join(realpathSync(tmpdir()), "agent-memory-claude-hook-"));
@@ -15,9 +18,6 @@ test("Claude lifecycle correlates prompt_id and saves one marked learning in-pro
     else process.env.HOME = previousHome;
     rmSync(state, { recursive: true, force: true });
   });
-  const { hookResponse } = await import("./lifecycle-hook.js");
-  const { saveLearning } = await import("./learning-hook.js");
-  const { recallTurn } = await import("./session-context.js");
   const learningState = join(state, ".config/agent-memory-policy/learning");
   const session = "f271a4fa-52b0-4694-9bd6-2908df23e32a";
   const promptId = "a5bb088d-8e37-4bd4-a1c7-a2cfc3a39bd6";
@@ -47,7 +47,7 @@ test("Claude lifecycle correlates prompt_id and saves one marked learning in-pro
   assert.deepEqual(memoryCalls[0], {
     callCwd: cwd,
     operation: "search",
-    args: { query: "Synthetic prompt", limit: 5 },
+    args: { query: "synthetic prompt", limit: 3, purpose: "auto_recall" },
   });
   const additionalContext = submitted.hookSpecificOutput.additionalContext;
   const marker = additionalContext.match(/AGENT_MEMORY_LEARNING ([a-f0-9]{32})/u)?.[0];
@@ -99,7 +99,7 @@ test("every supported preflight and Stop adapter persists only one marked learni
   const cwd = join(home, "workspace");
   mkdirSync(cwd);
   for (const module of ["package.json", "lifecycle-hook.js", "session-context.js", "project-policy.js",
-    "learning-content.js", "learning-hook.js", "antigravity-answer.js", "private-io.js"]) {
+    "query-terms.js", "query-stop-words.js", "learning-content.js", "learning-hook.js", "antigravity-answer.js", "private-io.js"]) {
     cpSync(join(source, module), join(home, module));
   }
   writeFileSync(storage, "");
@@ -130,7 +130,7 @@ export function callMemory(cwd, operation, args) {
   const advertised = join(dirname(transcript), "transcript_full.jsonl");
   writeFileSync(advertised, "The full transcript is not an input to the learner.");
 
-  for (const [i, surface] of ["codex", "claude", "antigravity", "orust"].entries()) {
+  for (const [i, surface] of ["codex", "claude", "antigravity", "orust", "p"].entries()) {
     const agy = surface === "antigravity";
     const common = agy ? { cwd, conversationId: session, workspacePaths: [cwd], transcriptPath: advertised, lastUserInput: prompt }
       : surface === "claude" ? { cwd, session_id: session, prompt_id: "fixture-prompt" }
@@ -140,11 +140,14 @@ export function callMemory(cwd, operation, args) {
     const stop = agy ? { ...common, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL", fullyIdle: true, continuationActive: false }
       : { ...common, hook_event_name: "Stop", stop_hook_active: false };
     const note = "A verified " + surface + " fixture uses a single process lock.";
-    function finish(content, changes = {}) {
+    const user = { type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", step_index: 1,
+      content: "<USER_REQUEST>\n" + prompt + "\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nfixture\n</ADDITIONAL_METADATA>" };
+    if (agy) writeFileSync(transcript, JSON.stringify(user) + "\n");
+    function finish(content, changes = {}, step = user) {
       if (agy) {
         const steps = [
-          { type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE",
-            content: "<USER_REQUEST>\n" + prompt + "\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nfixture\n</ADDITIONAL_METADATA>" },
+          step,
+          { type: "SYSTEM_MESSAGE", source: "SYSTEM_SDK", status: "DONE", content: instructions },
           { type: "PLANNER_RESPONSE", source: "MODEL", status: "DONE", content },
         ];
         writeFileSync(transcript, steps.map((step) => JSON.stringify(step)).join("\n") + "\n");
@@ -163,7 +166,10 @@ export function callMemory(cwd, operation, args) {
     }
     const marker = markerMatch[0];
     finish(note);
-    if (agy) finish(marker + " " + note, { continuationActive: true });
+    if (agy) {
+      finish(marker + " " + note, { continuationActive: true });
+      finish(marker + " " + note, {}, { ...user, step_index: 2 });
+    }
     assert.equal(rows().length, i);
     const marked = "A normal reply body.\n" + marker + " " + note;
     if (surface === "codex" || surface === "claude") {

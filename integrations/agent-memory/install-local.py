@@ -29,6 +29,17 @@ def private_directory(path):
         raise RuntimeError(f"Unsafe private directory at {path.name}")
 
 
+def snapshot(path, old):
+    relative = "-".join(path.relative_to(HOME).parts)
+    with tempfile.NamedTemporaryFile(dir=PRIVATE, prefix=relative + ".", suffix=".br", delete=False) as output:
+        subprocess.run([BROTLI, "-q", "6", "-c"], input=old, stdout=output, check=True)
+        output.flush()
+        os.fsync(output.fileno())
+        restored = subprocess.run([BROTLI, "-d", "-c", output.name], stdout=subprocess.PIPE, check=True)
+        if restored.stdout != old:
+            raise RuntimeError(f"Cannot verify backup at {path.name}")
+
+
 def write(path, data, backup=True, expected=UNSPECIFIED):
     if path.is_symlink():
         raise RuntimeError(f"Will not replace a symlink at {path.name}")
@@ -38,9 +49,7 @@ def write(path, data, backup=True, expected=UNSPECIFIED):
     if old == data:
         return
     if old is not None and backup:
-        relative = "-".join(path.relative_to(HOME).parts)
-        with tempfile.NamedTemporaryFile(dir=PRIVATE, prefix=relative + ".", suffix=".br", delete=False) as output:
-            subprocess.run([BROTLI, "-q", "6", "-c"], input=old, stdout=output, check=True)
+        snapshot(path, old)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
         temporary.write(data)
         temporary.flush()
@@ -136,26 +145,43 @@ def install_runtime():
     private_directory(PRIVATE)
     private_directory(LIB / "p-extension")
     private_directory(LIB / "node_modules")
-    for name in (
-        "adapter.js", "lifecycle-hook.js", "mcp-server.js", "memory-cli.js", "package.json",
-        "private-io.js", "project-policy.js", "session-context.js",
-        "antigravity-answer.js", "learning-content.js", "learning-hook.js",
-    ):
-        write(LIB / name, (SOURCE / name).read_bytes(), backup=False)
-    write(LIB / "p-extension/index.ts", (SOURCE / "p-extension.ts").read_bytes(), backup=False)
     binding = LIB / "node_modules/typebox"
     typebox = HOME / ".p/install/current/node_modules/typebox"
     if not typebox.is_dir():
         raise RuntimeError("Cannot locate the installed P TypeBox dependency")
-    if not binding.is_symlink():
-        if binding.exists():
-            raise RuntimeError("Unexpected P dependency entry")
-        binding.symlink_to(typebox, target_is_directory=True)
-    elif binding.resolve() != typebox.resolve():
+    if not binding.is_symlink() and binding.exists():
+        raise RuntimeError("Unexpected P dependency entry")
+    if binding.is_symlink() and binding.resolve() != typebox.resolve():
         raise RuntimeError("Unexpected P TypeBox dependency link")
-    write_json(STATE / "orust-client.json", lambda data: data.update({
-        "node": NODE, "hook": str(LIB / "lifecycle-hook.js"),
-    }))
+    # Install dependencies before their consumers. Preserve all prior bytes
+    # before the first replacement, including locally modified helpers.
+    targets = {LIB / name: SOURCE / name for name in (
+        "package.json", "private-io.js", "project-policy.js", "adapter.js", "query-stop-words.js",
+        "query-terms.js", "antigravity-answer.js", "learning-content.js", "learning-hook.js",
+        "session-context.js", "memory-cli.js", "mcp-server.js", "lifecycle-hook.js",
+    )}
+    targets[LIB / "p-extension/index.ts"] = SOURCE / "p-extension.ts"
+    targets[STATE / "orust-client.json"] = None
+    changes = []
+    for path, source in targets.items():
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise RuntimeError(f"Unsafe symlink or file type at {path.name}")
+        old = path.read_bytes() if path.exists() else None
+        if source is None:
+            config = json.loads(old) if old is not None else {}
+            config.update({"node": NODE, "hook": str(LIB / "lifecycle-hook.js")})
+            data = (json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode()
+        else:
+            data = source.read_bytes()
+        if data != old:
+            changes.append((path, old, data))
+    for path, old, _ in changes:
+        if old is not None:
+            snapshot(path, old)
+    if not binding.is_symlink():
+        binding.symlink_to(typebox, target_is_directory=True)
+    for path, old, data in changes:
+        write(path, data, backup=False, expected=old)
 
 
 def main():

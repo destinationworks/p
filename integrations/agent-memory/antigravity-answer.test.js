@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -31,6 +31,13 @@ test("Antigravity CLI reads only its named compact transcript for this conversat
   writeFileSync(full, data.replace("CLI reply", "Never consume the full transcript"));
   const event = { ...stop, transcriptPath: full };
   assert.equal(antigravityAnswer(event, home), reply.content);
+  const missingId = "dc33ebf9-0cba-4100-8142-c61503f6c587";
+  const missingCompact = join(home, ".gemini/antigravity/brain", missingId,
+    ".system_generated/logs/transcript.jsonl");
+  mkdirSync(dirname(missingCompact), { recursive: true });
+  const missingFull = missingCompact.replace("transcript.jsonl", "transcript_full.jsonl");
+  writeFileSync(missingFull, data);
+  assert.equal(antigravityAnswer({ ...stop, conversationId: missingId, transcriptPath: missingFull }, home), undefined);
   const ide = transcript.replace("antigravity-cli", "antigravity-ide");
   mkdirSync(dirname(ide), { recursive: true });
   writeFileSync(ide, data.replace("CLI reply", "IDE reply"));
@@ -90,6 +97,34 @@ test("Antigravity only reads the current completed response from the expected tr
   assert.equal(antigravityAnswer(stop, home), undefined);
   rows(user, { ...reply, tool_calls: [{}] });
   assert.equal(antigravityAnswer(stop, home), undefined);
+
+  const context = { type: "SYSTEM_MESSAGE", source: "SYSTEM_SDK", status: "DONE", content: "Injected context" };
+  const tool = { ...reply, tool_calls: [{ name: "read_file" }] };
+  const result = { type: "READ_FILE", source: "MODEL", status: "DONE" };
+  rows(user, context, tool, result, reply);
+  assert.equal(antigravityAnswer(stop, home), reply.content);
+  for (const invalid of [{ ...context, status: "ERROR" }, { ...context, source: "MODEL" },
+    { ...result, status: "RUNNING" }, { ...user, content: "another prompt" }, reply]) {
+    rows(user, context, invalid, reply);
+    assert.equal(antigravityAnswer(stop, home), undefined);
+  }
+  rows(user, context, reply, context);
+  assert.equal(antigravityAnswer(stop, home), undefined);
+
+  rows(user, reply);
+  chmodSync(transcriptPath, 0);
+  try {
+    let readable = false;
+    try {
+      readFileSync(transcriptPath);
+      readable = true;
+    } catch (error) {
+      assert.ok(["EACCES", "EPERM"].includes(error.code));
+    }
+    assert.equal(antigravityAnswer(stop, home), readable ? reply.content : undefined);
+  } finally {
+    chmodSync(transcriptPath, 0o600);
+  }
 
   rmSync(transcriptPath);
   const other = join(home, "outside.jsonl");
