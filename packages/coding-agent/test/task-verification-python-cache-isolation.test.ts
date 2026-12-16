@@ -184,4 +184,31 @@ describe("Python unittest end-to-end verification without Python cache contamina
     expect(after).toBeDefined();
     expect(changedTestPaths(before!, after!)).toEqual([]);
   });
+
+  it("clears only matching tests/ debt when running scoped unittest discover -s tests", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "p-unittest-scoped-"));
+    workspaces.push(cwd);
+    await mkdir(join(cwd, "tests"), { recursive: true });
+    await mkdir(join(cwd, "test"), { recursive: true });
+    const harness = createRequirementAuditHarness(SessionManager.inMemory(cwd));
+
+    for (const [id, path] of [
+      ["write-a", "tests/test_a.py"],
+      ["write-b", "test/test_b.py"],
+    ] as const) {
+      await runTool(harness.agent, id, "write", { path, content: "import unittest\n" }, `wrote ${path}`, async () => {
+        await writeFile(join(cwd, path), "import unittest\n");
+      });
+    }
+    expect(harness.controller.currentState.unverifiedTestPaths).toEqual(["tests/test_a.py", "test/test_b.py"]);
+
+    await runTool(
+      harness.agent,
+      "run-scoped-tests",
+      "bash",
+      { command: "python3 -m unittest discover -s tests -v" },
+      "Ran 1 test in 0.001s\n\nOK\n",
+    );
+    expect(harness.controller.currentState.unverifiedTestPaths).toEqual(["test/test_b.py"]);
+  });
 });
