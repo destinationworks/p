@@ -193,7 +193,7 @@ describe("process wait/poll delayed workspace mutation detection", () => {
     );
     expect(controller.currentState.mutationRevision).toBe(7);
 
-    // Mutation right before process(kill) records both workspace path and external-effect receipt
+    // Mutation right before tracked process(kill) records workspace path without bogus external-effect receipt
     const killCmd = "sleep 11 && echo x > src/before-kill.ts";
     await runBashYield(agent, "bash-kill-mut", killCmd, "proc_kill_mut");
     writeFileSync(join(cwd, "src/before-kill.ts"), "export const killed = true;\n");
@@ -206,7 +206,7 @@ describe("process wait/poll delayed workspace mutation detection", () => {
     );
     expect(controller.currentState.mutationRevision).toBe(8);
     expect(controller.currentState.taskOwnedPaths).toContain("src/before-kill.ts");
-    expect(controller.currentState.externalEffectReceipts).toHaveLength(1);
+    expect(controller.currentState.externalEffectReceipts).toEqual([]);
   });
 
   it("detects zero-exit runtime assertion failures, handles read-only yielded bash, and accepts yielded typecheck commands", async () => {
