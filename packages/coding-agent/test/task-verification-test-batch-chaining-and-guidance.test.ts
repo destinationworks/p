@@ -239,4 +239,45 @@ describe("task verification chained test diagnostics and guidance formatting", (
     const appendedEmpty = emptyPrior?.content?.at(-1);
     expect(appendedEmpty?.type === "text" && appendedEmpty.text.startsWith("\n")).toBe(false);
   });
+
+  it("clears only matching pending python test paths when a test command selects pathGlobs", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "p-glob-test-clearing-"));
+    workspaces.push(cwd);
+    const harness = createRequirementAuditHarness(SessionManager.inMemory(cwd));
+    const write = (id: string, path: string, content = "def test_x(): pass\n") =>
+      runToolWithText(harness.agent, id, "write", { path, content }, "ok");
+    const run = (id: string, command: string, output: string) =>
+      runToolWithText(harness.agent, id, "bash", { command }, output);
+
+    await write("w-unit", "tests/unit/test_a.py");
+    await write("w-other", "tests/other/test_b.py");
+    expect(pendingPaths(harness.controller)).toEqual(["tests/unit/test_a.py", "tests/other/test_b.py"]);
+
+    // Filtered -k runs and subdirectory cd runs must not clear unrelated or root pathGlobs debt.
+    await run("unittest-k", "python3 -m unittest discover -s tests/unit -k test_only_a", "Ran 1 test in 0.001s\n\nOK");
+    await run(
+      "unittest-cd",
+      "cd other_dir && python3 -m unittest discover -s tests/unit -v",
+      "Ran 1 test in 0.001s\n\nOK",
+    );
+    expect(pendingPaths(harness.controller)).toEqual(["tests/unit/test_a.py", "tests/other/test_b.py"]);
+
+    const discoverRun = await run(
+      "unittest-unit",
+      "python3 -m unittest discover -s tests/unit -v",
+      "Ran 1 test in 0.001s\n\nOK",
+    );
+    expect(discoverRun.output).toContain("Verified test path(s): tests/unit/test_a.py");
+    expect(discoverRun.output).toContain("Still unverified: tests/other/test_b.py");
+    expect(pendingPaths(harness.controller)).toEqual(["tests/other/test_b.py"]);
+
+    await write("w-circle", "tests/math/test_circle_area.py");
+    const globRun = await run("pytest-circle", "pytest tests/**/test_circle*.py", "1 passed in 0.02s");
+    expect(globRun.output).toContain("Verified test path(s): tests/math/test_circle_area.py");
+    expect(pendingPaths(harness.controller)).toEqual(["tests/other/test_b.py"]);
+
+    await write("w-js", "tests/unit/a.test.ts", "test('a',()=>{});\n");
+    await run("node-glob", "node --test 'tests/unit/*.test.ts'", "Tests 1 passed (1)");
+    expect(pendingPaths(harness.controller)).toEqual(["tests/other/test_b.py", "tests/unit/a.test.ts"]);
+  });
 });

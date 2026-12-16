@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   isConfidentlyReadOnlyShellCommand,
   isReadOnlyDiscoveryShellCommand,
+  sanitizeReadOnlyShellCommand,
 } from "../src/core/task-verification/read-only-shell-command-classification.ts";
 import { resolvedTaskVerificationToolEffect } from "../src/core/task-verification/taskverificationcontroller-methods/tool-effect-resolution.ts";
 import {
@@ -128,5 +129,38 @@ describe("read-only shell null-redirect boundaries and quoted metacharacters", (
       expect(isDiscoveryReadOnly(command)).toBe(false);
       expect(isNarrowReadOnly(command)).toBe(false);
     });
+
+    it("preserves literal redirect tokens inside quotes while stripping unquoted safe redirects", () => {
+      expect(sanitizeReadOnlyShellCommand("grep 'foo >/dev/null ' file.txt", false)).toBe(
+        "grep 'foo >/dev/null ' file.txt",
+      );
+      expect(sanitizeReadOnlyShellCommand('grep "foo >/dev/null " file.txt', false)).toBe(
+        'grep "foo >/dev/null " file.txt',
+      );
+      expect(sanitizeReadOnlyShellCommand("grep 'foo 2>&1 ' file.txt", true)).toBe("grep 'foo 2>&1 ' file.txt");
+      expect(sanitizeReadOnlyShellCommand('grep "foo 2>&1 " file.txt', true)).toBe('grep "foo 2>&1 " file.txt');
+      expect(sanitizeReadOnlyShellCommand("grep 'foo >/dev/null ' file.txt 2>/dev/null", false)).toBe(
+        "grep 'foo >/dev/null ' file.txt  ",
+      );
+      expect(sanitizeReadOnlyShellCommand("grep 'foo >/dev/null ' file.txt 2>&1", true)).toBe(
+        "grep 'foo >/dev/null ' file.txt  ",
+      );
+      expect(isNarrowReadOnly("grep 'foo >/dev/null ' file.txt")).toBe(true);
+      expect(isDiscoveryReadOnly("grep 'foo >/dev/null ' file.txt")).toBe(true);
+      expect(isNarrowReadOnly('grep "foo 2>&1 " file.txt')).toBe(true);
+      expect(isDiscoveryReadOnly('grep "foo 2>&1 " file.txt')).toBe(true);
+      expect(isNarrowReadOnly("grep 'foo >/dev/null ' file.txt 2>&1")).toBe(false);
+      expect(isDiscoveryReadOnly("grep 'foo >/dev/null ' file.txt 2>&1")).toBe(true);
+      expect(sanitizeReadOnlyShellCommand("ls\t2>/dev/null", false)).toBe("ls\t ");
+      expect(isNarrowReadOnly("ls\t2>/dev/null")).toBe(true);
+    });
+
+    it.each(["find . -name '*.ts'", "find . -delete", "find . -exec rm {} +"])(
+      "keeps non-allowlisted find invocation %s rejected",
+      (command) => {
+        expect(isDiscoveryReadOnly(command)).toBe(false);
+        expect(isNarrowReadOnly(command)).toBe(false);
+      },
+    );
   });
 });
