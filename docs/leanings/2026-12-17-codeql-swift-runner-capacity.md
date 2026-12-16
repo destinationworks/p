@@ -1,0 +1,22 @@
+# 2026-12-17 — A hosted Swift runner can time out before CodeQL starts
+
+- **Status:** Partial
+- **Task/context:** Verify the managed Agent Memory clients and gateway for P PR #225 at `c346c9ca053b69e7e78b39eaed47c6d9ea414da6`.
+- **Unexpected observation or failure:** The required CI check passed. The separate CodeQL workflow ended in failure after the Swift job spent about 15 minutes in the queue. Its displayed start timestamp appeared almost immediately after submission.
+- **Evidence:** Job `153488512696` had zero steps and no assigned runner. Its check annotations reported hosted runner acquisition failure and macOS arm64 capacity constraints. The other four analyses succeeded. The aggregate security check was neutral.
+- **Approaches tried:**
+  - **Attempt:** Check the workflow, job, and check annotations on the exact commit.
+    - **Outcome:** Worked
+    - **Why:** The annotations explain the cancellation. A timestamp alone cannot establish that analysis began.
+  - **Attempt:** Retry the cancelled job, then the failed jobs and finally the failed CodeQL run through the supported Actions endpoints.
+    - **Outcome:** Did not work
+    - **Why:** GitHub rejected the requests for this managed workflow. The run remained on attempt 1.
+  - **Attempt:** Compare the Swift source with the most recent successful analysis of the parent.
+    - **Outcome:** Partial
+    - **Why:** All 24 tracked Swift files match the parent. The comparison cannot establish a scan result on a different commit.
+- **Root cause:** GitHub reported insufficient hosted macOS arm64 capacity. The job never reached its first analysis step.
+- **Resolution:** Preserve the check configuration, the successful required CI result, and the independent CodeQL failure. Swift analysis on the exact commit remains unverified.
+- **Verification:** `gh pr checks 225 --required` reported a passing `build-check-test`. The CodeQL jobs API reported four successes and one cancellation. `git diff --exit-code c5b9aef9db70 c346c9ca053b -- '*.swift'` returned zero. The parent Swift job completed 11 steps.
+- **Prevention/follow-up:** When a hosted check times out, inspect its annotations, runner assignment and steps first. After an authorized new scan, verify the actual commit, run attempt, mandatory checks and individual analysis conclusions before reporting success.
+- **Reusable learning:** Keep runner allocation, analysis execution, and the aggregate check result separate. A neutral summary can coexist with a cancelled language analysis.
+- **References:** [CI](https://github.com/destinationworks/p/actions/runs/49816910234), [Swift job](https://github.com/destinationworks/p/actions/runs/49816899898/job/153488512696), [parent analysis](https://github.com/destinationworks/p/actions/runs/49779725839/job/153359532996).
