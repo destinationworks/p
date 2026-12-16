@@ -56,6 +56,8 @@ describe("Python unittest end-to-end verification without Python cache contamina
     await writeFile(join(cwd, "src/circle.py"), "def area(r):\n    return 3.14 * r * r\n");
     await writeFile(join(cwd, ".gitignore"), "__pycache__/\n.pytest_cache/\n.mypy_cache/\n.ruff_cache/\n");
     execFileSync("git", ["init", "-q"], { cwd });
+    execFileSync("git", ["config", "gc.auto", "0"], { cwd });
+    execFileSync("git", ["config", "maintenance.auto", "false"], { cwd });
     execFileSync("git", ["add", "src/circle.py", ".gitignore"], { cwd });
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=t@e.invalid", "commit", "-qm", "init"], { cwd });
 
@@ -77,7 +79,7 @@ describe("Python unittest end-to-end verification without Python cache contamina
       harness.agent,
       "run-unittest-discover",
       "bash",
-      { command: "python3 -m unittest discover -s tests -v" },
+      { command: "python3 -m unittest discover -v" },
       "test_area (tests.test_circle.TestCircle) ... ok\n\n----------------------------------------------------------------------\nRan 1 test in 0.001s\n\nOK\n",
       async () => {
         await mkdir(join(cwd, "src/__pycache__"), { recursive: true });
@@ -144,7 +146,7 @@ describe("Python unittest end-to-end verification without Python cache contamina
       harness.agent,
       "run-unittest-nongit",
       "bash",
-      { command: "python3 -m unittest discover -s tests -v" },
+      { command: "python3 -m unittest discover -v" },
       "Ran 1 test in 0.001s\n\nOK\n",
       async () => {
         await mkdir(join(cwd, "src/__pycache__"), { recursive: true });
@@ -166,6 +168,8 @@ describe("Python unittest end-to-end verification without Python cache contamina
     await mkdir(join(cwd, "tests"), { recursive: true });
     await writeFile(join(cwd, "tests/test_circle.py"), "import unittest\n");
     execFileSync("git", ["init", "-q"], { cwd });
+    execFileSync("git", ["config", "gc.auto", "0"], { cwd });
+    execFileSync("git", ["config", "maintenance.auto", "false"], { cwd });
     execFileSync("git", ["add", "tests/test_circle.py"], { cwd });
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=t@e.invalid", "commit", "-qm", "init"], { cwd });
 
@@ -179,5 +183,32 @@ describe("Python unittest end-to-end verification without Python cache contamina
     expect(before).toBeDefined();
     expect(after).toBeDefined();
     expect(changedTestPaths(before!, after!)).toEqual([]);
+  });
+
+  it("clears only matching tests/ debt when running scoped unittest discover -s tests", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "p-unittest-scoped-"));
+    workspaces.push(cwd);
+    await mkdir(join(cwd, "tests"), { recursive: true });
+    await mkdir(join(cwd, "test"), { recursive: true });
+    const harness = createRequirementAuditHarness(SessionManager.inMemory(cwd));
+
+    for (const [id, path] of [
+      ["write-a", "tests/test_a.py"],
+      ["write-b", "test/test_b.py"],
+    ] as const) {
+      await runTool(harness.agent, id, "write", { path, content: "import unittest\n" }, `wrote ${path}`, async () => {
+        await writeFile(join(cwd, path), "import unittest\n");
+      });
+    }
+    expect(harness.controller.currentState.unverifiedTestPaths).toEqual(["tests/test_a.py", "test/test_b.py"]);
+
+    await runTool(
+      harness.agent,
+      "run-scoped-tests",
+      "bash",
+      { command: "python3 -m unittest discover -s tests -v" },
+      "Ran 1 test in 0.001s\n\nOK\n",
+    );
+    expect(harness.controller.currentState.unverifiedTestPaths).toEqual(["test/test_b.py"]);
   });
 });

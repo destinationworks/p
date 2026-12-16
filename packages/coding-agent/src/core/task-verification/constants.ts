@@ -220,7 +220,7 @@ export const TEST_REQUEST_PATTERN =
   /\b(?:run|execute|add|write|include|pass|rerun)?\s*(?:the\s+)?(?:focused\s+|full\s+|unit\s+|integration\s+|regression\s+)?tests?\b|(?:запуст|добав|напис|прогон|покр)[^\n.]{0,30}\bтест/iu;
 
 export const TEST_OPT_OUT_PATTERN =
-  /\b(?:do not|don't|dont|skip|avoid|without|no need to)\s+(?:run|add|write|execute)?\s*(?:the\s+)?tests?\b|(?:не\s+(?:запуска|добавля|пиши)|без)\w*[^\n.]{0,20}\bтест/iu;
+  /\b(?:do\s+not|don't|dont|no\s+need\s+to|skip|avoid|without)\s+(?:(?:run(?:ning)?|add(?:ing)?|writ(?:e|ing)|execut(?:e|ing))\s+)?(?:the\s+)?(?:tests\b(?!\s+(?:that|which|who|where|requiring|hitting|using|touching|calling|needing|accessing|depending|marked|tagged|involving|making|connecting|with|from|against)\b)|test\b(?=$|[ \t]*[,.;:!?)]|[ \t]+(?:execution|runs?|suites?|verification|checks?|for|now|yet|here|again|in|on|at|or|and|but|so|because|since|until|unless|while|if|when|please|before|after|locally)\b))|(?:не\s+(?:запуска|добавля|пиши)|без)\p{L}*[^\n.]{0,20}(?<![\p{L}\p{N}_])тест(?:а|е|у|ом|ы|ов|ам|ами|ах)?(?![\p{L}\p{N}_])/iu;
 
 export const TYPECHECK_REQUEST_PATTERN =
   /\b(?:run|pass|rerun)?\s*(?:the\s+)?(?:typecheck|type-check|type check|tsc)\b|(?:проверк\w*\s+тип|тайпчек)/iu;

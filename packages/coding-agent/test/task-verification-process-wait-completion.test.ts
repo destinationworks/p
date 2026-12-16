@@ -151,7 +151,7 @@ describe("process tool effect resolution and yielded test completion", () => {
     expect(controller.currentState.unverifiedTestPaths).toEqual(["test/app.test.ts"]);
     expect(controller.latestFailedVerificationEvidence()).toHaveLength(1);
 
-    // Real processTool kill records external_write receipt and bumps mutationRevision
+    // Real processTool kill on a tracked yielded session clears it without external-effect receipt or revision bump
     const killYield = await executeToolThroughAgent(agent, bashTool as never, "bash-real-kill", {
       command: cmd,
       yield_time_ms: 0,
@@ -162,8 +162,8 @@ describe("process tool effect resolution and yielded test completion", () => {
       session_id: killId,
     });
     expect(killed.isError).toBe(false);
-    expect(controller.currentState.mutationRevision).toBe(2);
-    expect(controller.currentState.externalEffectReceipts).toHaveLength(1);
+    expect(controller.currentState.mutationRevision).toBe(1);
+    expect(controller.currentState.externalEffectReceipts).toEqual([]);
   });
 
   it("blocks replaying settled sessions, rejects stale runs, prevents custom-tool hijacking, and preserves running sessions on hook errors", async () => {

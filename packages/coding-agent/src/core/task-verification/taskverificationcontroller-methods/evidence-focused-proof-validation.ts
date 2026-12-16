@@ -1,11 +1,10 @@
 import { completionVerificationScope } from "../completion-verification-scope.ts";
-import { HIGH_RISK_REQUIREMENT_PATTERN } from "../constants.ts";
 import { evidenceCriticalProofRequirement, evidenceCriticalProofSetHash } from "../evidence-critical-proof.ts";
 import { classifyExactFileBytesAssertion } from "../exact-file-assertion-classifier.ts";
 import { exactFileAssertionProvesCriterion } from "../exact-file-criterion-matcher.ts";
 import { selectorsMatchProofPolicies } from "../requirement-proof-evidence.ts";
 import { evidenceHasProofWitnesses } from "../requirement-proof-witnesses.ts";
-import { hasHighRiskRequirementSemantics } from "../requirement-risk.ts";
+import { hasHighRiskDomainSemantics, maskHighRiskCriterionText } from "../requirement-risk.ts";
 import type { TaskVerificationController } from "../taskverificationcontroller.ts";
 import { isShellTool } from "../tool-classification.ts";
 import type { TaskRequirement, TaskVerificationAcceptanceCheck, TaskVerificationEvidence } from "../types.ts";
@@ -17,6 +16,7 @@ import {
 } from "./external-effect-receipt.ts";
 import { evidenceBatchMatchesRequirement, evidenceMatchesRequirement } from "./focused-evidence-relevance.ts";
 import { focusedTestSelectors } from "./focused-requirement-evidence.ts";
+import { testVerificationOptedOut } from "./test-authoring-gate.ts";
 import { evidenceHasPositivePassingTestResult } from "./test-evidence-outcome.ts";
 
 const CONTROLLER_PROOF_DEMAND_PATTERN = /\bcontroller[-\s]+required\s+proof\s+witness\b/iu;
@@ -90,9 +90,10 @@ export function validateHighRiskChecklistEvidence(
   evidence: ReadonlyMap<string, TaskVerificationEvidence>,
 ): string | undefined {
   if (completionVerificationScope(self.state.completionChecklist) === "non_runtime_content") return undefined;
+  if (testVerificationOptedOut(self)) return undefined;
   for (const [index, check] of checks.entries()) {
     // Focused selector matching requires a high-risk domain family; keep runtime-state-only criteria from deadlocking.
-    if (!HIGH_RISK_REQUIREMENT_PATTERN.test(check.criterion) || !hasHighRiskRequirementSemantics(check.criterion)) {
+    if (!hasHighRiskDomainSemantics(check.criterion)) {
       continue;
     }
     const selected = check.evidenceRefs.flatMap((ref) => {
@@ -113,7 +114,7 @@ export function validateHighRiskChecklistEvidence(
     ) {
       continue;
     }
-    const requirement = checklistRequirement(index, check.criterion);
+    const requirement = checklistRequirement(index, maskHighRiskCriterionText(check.criterion));
     const exactArtifact = selected.some((item) => {
       if (!isShellTool(item.toolName)) return false;
       const exactArtifact = classifyExactFileBytesAssertion({
