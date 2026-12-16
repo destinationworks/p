@@ -24,7 +24,6 @@ import { appendEvidenceText, invalidateAfterFailedVerification } from "./evidenc
 import { externalEffectStateUpdate, recordSuccessfulExternalEffect } from "./external-effect-receipt.ts";
 import { recordDeclaredExternalReadback } from "./external-readback-evidence.ts";
 import {
-  clearTrackedYieldedProcesses,
   detectTrackedProcessFingerprintMutation,
   isProcessTestLikeMutation,
   prepareProcessAfterToolCall,
@@ -63,13 +62,13 @@ export async function do_afterToolCall(
   const content = effectivePreviousResult?.content ?? context.result.content;
   const descriptor = describeToolCall(context.toolCall.name, context.args);
   if (context.toolCall.name === "finish_work" && !effectiveIsError && argsRecord(context.args).status === "success") {
-    clearTrackedYieldedProcesses(self);
     resetAfterSuccessfulCompletion(self);
     return effectivePreviousResult;
   }
   const effect = resolvedTaskVerificationToolEffect(context);
   const preparedProcess = prepareProcessAfterToolCall(self, context, effect, nativeIsError);
-  const successfulExternalEffect = !effectiveIsError && (effect.kind === "external_write" || effect.kind === "unknown");
+  const successfulExternalEffect =
+    !self.observeOnly && !effectiveIsError && (effect.kind === "external_write" || effect.kind === "unknown");
   const capturedSourceSnapshot = self.workspaceSourceSnapshots.has(context.toolCall.id);
   const workspaceEffect = effect.kind === "workspace_write" || effect.kind === "unknown" || capturedSourceSnapshot;
   const fingerprintMutation = await detectTrackedProcessFingerprintMutation(self, preparedProcess);

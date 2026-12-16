@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@dst0/p-ai";
 import { afterEach, describe, expect, it } from "vitest";
+import { defaultBackgroundProcessManager } from "../../src/core/tools/background-process.ts";
 import { BEGIN_CODE_TASK_TOOL_NAME } from "../../src/core/tools/begin-code-task.ts";
 import {
   type AdaptiveHarness,
@@ -177,5 +178,59 @@ describe("adaptive verification: LIGHT tier", () => {
     expect(adaptive.harness.session.getVerificationTierStatus()?.tier).toBe("light");
     expect(adaptive.harness.session._taskVerificationRuntime?.controller.state.taskOwnedPaths).toEqual(["NOTES.md"]);
     expect(adaptive.requests).toHaveLength(3);
+  });
+
+  it("keeps LIGHT process(kill) out of external receipts and clears yielded LIGHT sessions before the next prompt", async () => {
+    const adaptive = await setup();
+    const session = adaptive.harness.session;
+    initGitRepository(adaptive.harness.tempDir);
+    writeWorkspaceFile(adaptive.harness.tempDir, "src/a.js", "export const value = 1;\n");
+    const sessionIdFrom = (request: { messageTexts: string[] }): string =>
+      [...request.messageTexts.join("\n").matchAll(/session (proc_[^\s).]+)/gu)].at(-1)?.[1] ?? "";
+    let killedProcId = "";
+
+    try {
+      adaptive.respond(
+        tools(fauxToolCall("tool_search", { query: "process" })),
+        tools(fauxToolCall("bash", { command: "node -e 'setTimeout(() => {}, 10000)'", yield_time_ms: 0 })),
+        (request) => {
+          killedProcId = sessionIdFrom(request);
+          return tools(fauxToolCall("process", { action: "kill", session_id: killedProcId }));
+        },
+        tools(fauxToolCall("bash", { command: "node -e 'setTimeout(() => {}, 10000)'", yield_time_ms: 0 })),
+        fauxAssistantMessage("Started and stopped the background probe."),
+        tools(
+          fauxToolCall("record_task_verification", {
+            action: "record_completion_checklist",
+            completion_checklist: ["src/a.js updated cleanly"],
+          }),
+        ),
+        tools(fauxToolCall("write", { path: "src/a.js", content: "export const value = 2;\n" })),
+        tools(
+          fauxToolCall("bash", {
+            command: "node -e \"if(!require('fs').readFileSync('src/a.js','utf8').includes('2'))process.exit(1)\"",
+          }),
+        ),
+        tools(fauxToolCall("record_task_verification", { action: "ready_to_finish", unresolved_failures: [] })),
+        tools(fauxToolCall("finish_work", { status: "success", summary: "Updated src/a.js." })),
+      );
+
+      await session.prompt("Check if a background probe starts cleanly.");
+      expect(killedProcId).toMatch(/^proc_/u);
+      expect(session.getVerificationTierStatus()?.tier).toBe("light");
+      expect(session._taskVerificationRuntime?.controller.state.externalEffectReceipts ?? []).toEqual([]);
+      expect(session._taskVerificationRuntime?.controller.state.mutationRevision).toBe(0);
+
+      await session.prompt("Implement value = 2 in src/a.js.");
+      const controllerState = session._taskVerificationRuntime?.controller.state;
+      expect(controllerState?.mutationRevision).toBe(0);
+      expect(controllerState?.externalEffectReceipts ?? []).toEqual([]);
+      const toolEnds = adaptive.harness.eventsOfType("tool_execution_end");
+      expect(toolEnds.some((e) => e.toolName === "finish_work" && !e.isError)).toBe(true);
+      expect(toolEnds.every((e) => !e.isError)).toBe(true);
+      expect(adaptive.harness.getPendingResponseCount()).toBe(0);
+    } finally {
+      await defaultBackgroundProcessManager.killAll();
+    }
   });
 });

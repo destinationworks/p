@@ -72,7 +72,7 @@ export function do_install(self: TaskVerificationController, agent: Agent): void
       effect.kind === "unknown";
     const workspaceMutationAttempt =
       effect.kind === "workspace_write" || (potentialWorkspaceMutation && !testInvocation);
-    const mutationAttempt = workspaceMutationAttempt || effect.kind === "external_write";
+    const mutationAttempt = workspaceMutationAttempt || (!self.observeOnly && effect.kind === "external_write");
     if (mutationAttempt) {
       self.activeMutationAttempts.add(context.toolCall.id);
       self.mutationAttemptRevision += 1;
