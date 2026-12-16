@@ -1,5 +1,6 @@
 import { emptyState } from "../state-factories.ts";
 import type { TaskVerificationController } from "../taskverificationcontroller.ts";
+import { clearTrackedYieldedProcesses } from "./process-test-completion.ts";
 
 export function resetAfterSuccessfulCompletion(self: TaskVerificationController): void {
   self.rejectedRequirementDefinitionDraft = undefined;
@@ -13,5 +14,6 @@ export function resetAfterSuccessfulCompletion(self: TaskVerificationController)
   self.activeMutationAttempts.clear();
   self.requirementSourceTexts.clear();
   self.latestUserPrompt = "";
+  clearTrackedYieldedProcesses(self);
   self.persistState();
 }

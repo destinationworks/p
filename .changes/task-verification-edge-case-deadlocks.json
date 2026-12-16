@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Fix task-verification edge-case deadlocks around code-filename risk false positives, yielded process completion and delayed workspace mutations, Python unittest and verbose test-runner recognition, read-only shell syntax/redirection classification, and explicit test opt-out enforcement."
+}

@@ -5,6 +5,7 @@ import { classifyExactFileBytesAssertion } from "../exact-file-assertion-classif
 import { exactFileAssertionProvesCriterion } from "../exact-file-criterion-matcher.ts";
 import { selectorsMatchProofPolicies } from "../requirement-proof-evidence.ts";
 import { evidenceHasProofWitnesses } from "../requirement-proof-witnesses.ts";
+import { hasHighRiskRequirementSemantics } from "../requirement-risk.ts";
 import type { TaskVerificationController } from "../taskverificationcontroller.ts";
 import { isShellTool } from "../tool-classification.ts";
 import type { TaskRequirement, TaskVerificationAcceptanceCheck, TaskVerificationEvidence } from "../types.ts";
@@ -90,7 +91,10 @@ export function validateHighRiskChecklistEvidence(
 ): string | undefined {
   if (completionVerificationScope(self.state.completionChecklist) === "non_runtime_content") return undefined;
   for (const [index, check] of checks.entries()) {
-    if (!HIGH_RISK_REQUIREMENT_PATTERN.test(check.criterion)) continue;
+    // Focused selector matching requires a high-risk domain family; keep runtime-state-only criteria from deadlocking.
+    if (!HIGH_RISK_REQUIREMENT_PATTERN.test(check.criterion) || !hasHighRiskRequirementSemantics(check.criterion)) {
+      continue;
+    }
     const selected = check.evidenceRefs.flatMap((ref) => {
       const item = evidence.get(ref);
       return item && !item.isError ? [item] : [];

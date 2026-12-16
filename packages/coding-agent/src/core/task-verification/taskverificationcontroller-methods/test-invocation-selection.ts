@@ -45,9 +45,15 @@ const VACUOUS_TEST_OPTIONS = new Set(["--passWithNoTests", "--pass-with-no-tests
 const COLOR_VALUE_OPTIONS = new Set(["--color", "--colors"]);
 const COLOR_VALUES = new Set(["always", "auto", "false", "never", "no", "true", "yes"]);
 const COLOR_ASSIGNMENT_OPTION_PATTERN = /^--colors?=(?:always|auto|false|never|no|true|yes)$/u;
+const SAFE_REPORTER_VALUES = new Set(["basic", "default", "verbose"]);
+const REPORTER_ASSIGNMENT_OPTION_PATTERN = /^--reporter=(?:basic|default|verbose)$/u;
 
 function isSafeTestFlag(token: string): boolean {
-  return TEST_BOOLEAN_OPTIONS.has(token) || COLOR_ASSIGNMENT_OPTION_PATTERN.test(token);
+  return (
+    TEST_BOOLEAN_OPTIONS.has(token) ||
+    COLOR_ASSIGNMENT_OPTION_PATTERN.test(token) ||
+    REPORTER_ASSIGNMENT_OPTION_PATTERN.test(token)
+  );
 }
 
 function scanTestArgs(args: readonly string[], onEvent: (event: TestArgEvent) => boolean | undefined): void {
@@ -76,7 +82,10 @@ function scanTestArgs(args: readonly string[], onEvent: (event: TestArgEvent) =>
         continue;
       }
       if (token.startsWith("-")) {
-        if (COLOR_VALUE_OPTIONS.has(token) && COLOR_VALUES.has(args[index + 1] ?? "")) {
+        if (
+          (COLOR_VALUE_OPTIONS.has(token) && COLOR_VALUES.has(args[index + 1] ?? "")) ||
+          (token === "--reporter" && SAFE_REPORTER_VALUES.has(args[index + 1] ?? ""))
+        ) {
           index += 1;
           continue;
         }

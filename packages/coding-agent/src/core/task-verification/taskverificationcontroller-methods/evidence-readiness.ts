@@ -15,6 +15,7 @@ import {
 } from "./evidence-focused-proof-validation.ts";
 import { selectEvidenceForReadiness } from "./evidence-readiness-selection.ts";
 import { computeTaskEffectStateHash } from "./task-effect-state-hash.ts";
+import { testVerificationOptedOut } from "./test-authoring-gate.ts";
 import { commandContainsTestInvocation } from "./test-command-invocation.ts";
 import { evidenceHasPositivePassingTestResult } from "./test-evidence-outcome.ts";
 import { zeroEffectCompletionGate } from "./zero-effect-completion-gate.ts";
@@ -59,12 +60,8 @@ export function readyToFinishWithEvidence(
   ) {
     return self.rejected("ready_to_finish is blocked while workspace mutation calls are still in flight.");
   }
-  const pendingTestPaths = self.state.unverifiedTestPaths ?? [];
-  if (pendingTestPaths.length > 0 || self.state.unverifiedTestPathOverflow) {
-    return self.rejected(
-      `Changed tests still need a direct successful ${self.state.unverifiedTestPathOverflow ? "broad " : ""}test run${pendingTestPaths.length ? `: ${pendingTestPaths.join(", ")}` : ""}.`,
-    );
-  }
+  const pendingTestsError = unverifiedTestsError(self);
+  if (pendingTestsError) return self.rejected(pendingTestsError);
   if (normalizeStrings(input.unresolved_failures).length > 0) {
     return self.rejected("ready_to_finish cannot pass with unresolved_failures.");
   }
@@ -159,6 +156,8 @@ export function completionGateWithEvidence(
 }
 
 function evidenceReadinessError(self: TaskVerificationController, action: string): string | undefined {
+  const pendingTestsError = unverifiedTestsError(self);
+  if (pendingTestsError) return `Cannot ${action}: ${pendingTestsError}`;
   const criticalSourceError = sourceRevalidationError(self);
   if (criticalSourceError) return `Cannot ${action}: ${criticalSourceError}`;
   const checklist = currentCompletionChecklist(self);
@@ -201,6 +200,14 @@ function evidenceReadinessError(self: TaskVerificationController, action: string
     return `Cannot ${action}: rerun the latest failed verification successfully first.`;
   }
   return undefined;
+}
+
+function unverifiedTestsError(self: TaskVerificationController): string | undefined {
+  const pendingTestPaths = self.state.unverifiedTestPaths ?? [];
+  if (testVerificationOptedOut(self) || (pendingTestPaths.length === 0 && !self.state.unverifiedTestPathOverflow)) {
+    return undefined;
+  }
+  return `Changed tests still need a direct successful ${self.state.unverifiedTestPathOverflow ? "broad " : ""}test run${pendingTestPaths.length ? `: ${pendingTestPaths.join(", ")}` : ""}.`;
 }
 
 function sourceRevalidationError(self: TaskVerificationController): string | undefined {
