@@ -20,9 +20,17 @@ import {
 } from "../tool-classification.ts";
 import type { TaskVerificationEvidence } from "../types.ts";
 import { resetAfterSuccessfulCompletion } from "./completion-lifecycle.ts";
+import { appendEvidenceText, invalidateAfterFailedVerification } from "./evidence-result-formatting.ts";
 import { externalEffectStateUpdate, recordSuccessfulExternalEffect } from "./external-effect-receipt.ts";
 import { recordDeclaredExternalReadback } from "./external-readback-evidence.ts";
-import { isVerificationCommand } from "./failed-verification-resolution.ts";
+import {
+  detectTrackedProcessFingerprintMutation,
+  isProcessTestLikeMutation,
+  prepareProcessAfterToolCall,
+  processMutationSourceContext,
+  resolveProcessEvidenceSource,
+  settlePreparedProcessAfterMutation,
+} from "./process-test-completion.ts";
 import { isZeroExitRuntimeAssertionFailure } from "./runtime-assertion-failure.ts";
 import {
   mutationSourcePaths,
@@ -58,15 +66,30 @@ export async function do_afterToolCall(
     return effectivePreviousResult;
   }
   const effect = resolvedTaskVerificationToolEffect(context);
-  const successfulExternalEffect = !effectiveIsError && (effect.kind === "external_write" || effect.kind === "unknown");
+  const preparedProcess = prepareProcessAfterToolCall(self, context, effect, nativeIsError);
+  const successfulExternalEffect =
+    !self.observeOnly && !effectiveIsError && (effect.kind === "external_write" || effect.kind === "unknown");
   const capturedSourceSnapshot = self.workspaceSourceSnapshots.has(context.toolCall.id);
   const workspaceEffect = effect.kind === "workspace_write" || effect.kind === "unknown" || capturedSourceSnapshot;
-  const initialMutation = workspaceEffect ? await self.detectMutation(context, nativeIsError) : false;
+  const fingerprintMutation = await detectTrackedProcessFingerprintMutation(self, preparedProcess);
+  const initialMutation =
+    (workspaceEffect ? await self.detectMutation(context, nativeIsError) : false) || fingerprintMutation.mutated;
+  const testBefore = self.workspaceTestSnapshots.get(context.toolCall.id);
   const testAuthoring = await settleTestAuthoringMutation(self, context, initialMutation);
   const sourceMutation = await settleSourceWorkspaceMutation(self, context);
   // A failed source snapshot is recorded only alongside a detected mutation, not for a mere attempt.
   const workspaceMutation = initialMutation || testAuthoring.workspaceMutated || sourceMutation.paths.length > 0;
   const detectedMutation = workspaceMutation || successfulExternalEffect;
+  const processSettlement = await settlePreparedProcessAfterMutation(self, preparedProcess, {
+    workspaceMutation,
+    detectedMutation,
+    testWorkspaceMutated: testAuthoring.workspaceMutated,
+    sourceBefore: sourceMutation.before,
+    sourceAfter: sourceMutation.after,
+    testBefore,
+    afterFingerprint: fingerprintMutation.afterFingerprint,
+    toolCallId: context.toolCall.id,
+  });
   if (detectedMutation) {
     self.rejectedRequirementDefinitionDraft = undefined;
     const workspaceEffectLedger = workspaceMutation
@@ -75,7 +98,7 @@ export async function do_afterToolCall(
     if (workspaceMutation) {
       recordSourceMutationPaths(
         self,
-        [...mutationSourcePaths(self, context), ...sourceMutation.paths],
+        [...mutationSourcePaths(self, processMutationSourceContext(context, preparedProcess)), ...sourceMutation.paths],
         sourceMutation.trackingFailed,
       );
     }
@@ -83,9 +106,10 @@ export async function do_afterToolCall(
     const externalEffect = successfulExternalEffect
       ? recordSuccessfulExternalEffect(self, context, effect, nextMutationRevision)
       : undefined;
+    const testLikeReadMutated = isProcessTestLikeMutation(preparedProcess, effect.kind, capturedSourceSnapshot);
     const mutationGuidance = [
       testAuthoring.guidance,
-      effect.kind === "read" && capturedSourceSnapshot && workspaceMutation
+      testLikeReadMutated && workspaceMutation
         ? "A test-like read command changed workspace source files. The mutation was recorded, the command was not accepted as verification evidence, and completion readiness was invalidated."
         : undefined,
       self.mode === "audit" ? mutationSourceSizeGuidance(self) : undefined,
@@ -126,12 +150,19 @@ export async function do_afterToolCall(
       [mutationGuidance, externalEvidenceGuidance].filter(Boolean).join("\n"),
     );
   }
-  if (!isEvidenceTool(context.toolCall.name) && !(effect.kind === "read" && effect.source === "declared")) {
+  if (processSettlement.suppressEvidence) return effectivePreviousResult;
+  const processEvidence = processSettlement.evidenceTarget;
+  if (
+    !processEvidence &&
+    !isEvidenceTool(context.toolCall.name) &&
+    !(effect.kind === "read" && effect.source === "declared")
+  ) {
     return effectivePreviousResult;
   }
   if (effect.kind === "read" && effect.source === "declared") {
     return recordDeclaredExternalReadback(self, context, effectivePreviousResult, content, effect, effectiveIsError);
   }
+  const source = resolveProcessEvidenceSource(self, context, descriptor, processEvidence);
   const proofRequirements =
     self.mode === "audit"
       ? self.state.requirementAudit.requirements
@@ -144,7 +175,7 @@ export async function do_afterToolCall(
     context.result.content,
     proofRequirements,
     proofSetHash,
-    self.state.mutationRevision,
+    source.mutationRevision,
   );
   const proofWitnesses = proofAnalysis.witnesses;
   const proofFrameFeedback = formatProofWitnessEvidenceFeedback(proofAnalysis, proofRequirements);
@@ -153,7 +184,11 @@ export async function do_afterToolCall(
     .filter((part) => part.type === "text")
     .map((part) => part.text)
     .join("\n");
-  const runtimeAssertionFailed = isZeroExitRuntimeAssertionFailure(context, fullOutput, nativeIsError);
+  const runtimeAssertionFailed = isZeroExitRuntimeAssertionFailure(
+    source.runtimeAssertionContext,
+    fullOutput,
+    nativeIsError,
+  );
   const verificationIsError = effectiveIsError || runtimeAssertionFailed;
   const readText = content.length === 1 && content[0]?.type === "text" ? content[0].text : undefined;
   const criticalProofGuidance =
@@ -165,25 +200,30 @@ export async function do_afterToolCall(
     taskId: self.state.taskId,
     ref: `verification-evidence-${self.nextEvidence++}`,
     toolCallId: context.toolCall.id,
-    toolName: context.toolCall.name,
-    descriptor,
+    toolName: source.toolName,
+    descriptor: source.descriptor,
     outputSummary: summarizeOutput(redactedContent),
     ...(proofWitnesses ? { proofWitnesses } : {}),
     isError: verificationIsError,
-    ...classifyTestEvidence(descriptor, fullOutput, verificationIsError, self.sessionManager.getCwd()),
+    ...classifyTestEvidence(source.descriptor, fullOutput, verificationIsError, self.sessionManager.getCwd()),
     nativeIsError,
-    mutationRevision: self.state.mutationRevision,
+    mutationRevision: source.mutationRevision,
     timestamp: new Date().toISOString(),
   };
   self.evidence.set(evidence.ref, evidence);
   self.sessionManager.appendCustomEntry(TASK_VERIFICATION_EVIDENCE_CUSTOM_TYPE, evidence);
+  if (processEvidence?.started) self.testVerificationStarts.set(evidence.toolCallId, processEvidence.started);
   const testBatchVerification = clearVerifiedTestPaths(self, evidence, fullOutput);
-  const invalidation = invalidateAfterFailedVerification(self, evidence);
+  const currentRevisionEvidence = evidence.mutationRevision === self.state.mutationRevision;
+  const invalidation = currentRevisionEvidence ? invalidateAfterFailedVerification(self, evidence) : undefined;
   const autoFinalized =
-    self.mode === "audit"
+    self.mode === "audit" && currentRevisionEvidence
       ? (self.tryAutoFinalizeExactReplay(evidence) ?? self.tryAutoFinalizeFocusedTest(evidence))
       : undefined;
-  const acceptanceAudit = self.mode === "audit" && !autoFinalized ? self.highRiskAcceptanceAudit(evidence) : undefined;
+  const acceptanceAudit =
+    self.mode === "audit" && currentRevisionEvidence && !autoFinalized
+      ? self.highRiskAcceptanceAudit(evidence)
+      : undefined;
   const evidenceText = [
     `Verification evidence handle: ${evidence.ref} (@${evidence.toolCallId}, ${evidence.toolName}, mutation revision ${evidence.mutationRevision}).`,
     proofFrameFeedback,
@@ -201,67 +241,14 @@ export async function do_afterToolCall(
   ]
     .filter((text): text is string => text !== undefined)
     .join("\n");
-  const newContent = [...redactedContent];
-  let lastIndex = -1;
-  for (let i = newContent.length - 1; i >= 0; i--) {
-    if (newContent[i]!.type === "text") {
-      lastIndex = i;
-      break;
-    }
-  }
-  if (lastIndex !== -1) {
-    const lastItem = newContent[lastIndex]!;
-    if (lastItem.type === "text") {
-      const text = lastItem.text ?? "";
-      const footerMatch = text.match(/\n\n\[Showing lines [^\]]+\]$/);
-      if (footerMatch && footerMatch.index !== undefined) {
-        const head = text.slice(0, footerMatch.index);
-        const footer = text.slice(footerMatch.index);
-        newContent[lastIndex] = {
-          type: "text",
-          text: `${head}\n${evidenceText}${footer}`,
-        };
-      } else {
-        newContent.push({ type: "text", text: evidenceText });
-      }
-    } else {
-      newContent.push({ type: "text", text: evidenceText });
-    }
-  } else {
-    newContent.push({ type: "text", text: evidenceText });
-  }
   const result: AfterToolCallResult = {
-    content: newContent,
+    content: appendEvidenceText(redactedContent, evidenceText),
     isError: evidence.isError,
   };
   if (effectivePreviousResult?.details !== undefined) result.details = effectivePreviousResult.details;
   else if (context.result.details !== undefined) result.details = context.result.details;
   if (effectivePreviousResult?.terminate !== undefined) result.terminate = effectivePreviousResult.terminate;
   return result;
-}
-function invalidateAfterFailedVerification(
-  self: TaskVerificationController,
-  evidence: TaskVerificationEvidence,
-): string | undefined {
-  if (
-    !evidence.isError ||
-    evidence.verificationFailureKind === "missing_test_script" ||
-    !isShellTool(evidence.toolName) ||
-    !isVerificationCommand(evidence.descriptor)
-  ) {
-    return undefined;
-  }
-  self.state = {
-    ...self.state,
-    readiness: emptyReadiness(),
-    requirementAudit:
-      self.mode === "audit"
-        ? resetRequirementAuditAfterMutation(self.state.requirementAudit)
-        : self.state.requirementAudit,
-    updatedAt: new Date().toISOString(),
-  };
-  self.persistState();
-  return "This failed verification invalidated completion readiness and all requirement verdicts. Repair it, rerun the exact command successfully, then restart ready_to_finish.";
 }
 export async function do_detectMutation(
   self: TaskVerificationController,

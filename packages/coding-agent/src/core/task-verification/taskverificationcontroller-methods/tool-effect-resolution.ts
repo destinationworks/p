@@ -1,3 +1,4 @@
+import { resolveBuiltinToolEffect } from "../../tools/tool-effects.ts";
 import { KNOWN_EVIDENCE_TOOLS, REQUIREMENT_AUDIT_TOOL_NAME, TASK_VERIFICATION_TOOL_NAME } from "../constants.ts";
 import { resolvedToolEffectIsValid, type TaskVerificationResolvedToolEffect } from "../external-effect-state.ts";
 import { isDirectMutationTool, isPublishCommand, isShellTool, shellCommand } from "../tool-classification.ts";
@@ -20,6 +21,9 @@ export function resolvedTaskVerificationToolEffect(context: ToolEffectContext): 
   }
   if (toolName === "finish_work" || isPublishCommand(toolName, context.args)) {
     return { kind: "read", risk: "normal", domains: [], source: "builtin" };
+  }
+  if (toolName === "process") {
+    return structuredClone(resolveBuiltinToolEffect("process", context.args)!);
   }
   if (isShellTool(toolName) && focusedTestInvocation(shellCommand(context.args)) !== undefined) {
     return {

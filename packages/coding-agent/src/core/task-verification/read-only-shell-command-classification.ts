@@ -49,10 +49,12 @@ const DISCOVERY_ONLY_GIT_SUBCOMMANDS = new Set(["ls-files", "rev-parse"]);
 // Global git options that cannot change what the subcommand reads or writes. `-c`, `--git-dir`, `--work-tree`,
 // `--exec-path` and friends are deliberately absent: `-c core.fsmonitor=...` and similar run arbitrary programs.
 const READ_ONLY_GIT_FLAG_OPTIONS = new Set(["--no-pager", "--no-optional-locks"]);
-const SAFE_NULL_REDIRECT_PATTERN = /(?:^|\s)(?:[012]?>>|[012]?>)\s*\/dev\/null(?=\s|$)/gu;
+const SAFE_NULL_REDIRECT_PATTERN = /(?:^|[ \t])(?:[012]?>>|[012]?>)[ \t]*\/dev\/null(?=[ \t;&|]|$)/gu;
 // Pure descriptor duplication between the standard streams (`2>&1`, `>&2`). The lookahead rejects `2>&1file`, which
 // bash parses as a redirect into a file named `1file`. `&>file`, `>& file` and `>&3` never match.
-const SAFE_FD_DUPLICATION_PATTERN = /(?:^|\s)[012]?>&[012](?=[\s;&|]|$)/gu;
+const SAFE_FD_DUPLICATION_PATTERN = /(?:^|[ \t])[012]?>&[012](?=[ \t;&|]|$)/gu;
+const UNQUOTED_UNSAFE_SHELL_CHAR = /[`$()<>]/u;
+const DOUBLE_QUOTED_UNSAFE_SHELL_CHAR = /[`$]/u;
 
 function isReadOnlyGitBranchArguments(args: readonly string[]): boolean {
   return args.length === 0 || (args.length === 1 && (args[0] === "--show-current" || args[0] === "--list"));
@@ -130,12 +132,48 @@ export function isReadOnlyDiscoveryShellCommand(command: string): boolean {
   return classify(command, true);
 }
 
+function hasUnsafeShellSyntax(command: string): boolean {
+  let quote: "'" | '"' | undefined;
+  let escaped = false;
+
+  for (let index = 0; index < command.length; index++) {
+    const character = command[index]!;
+    if (escaped) {
+      if ((quote === '"' ? DOUBLE_QUOTED_UNSAFE_SHELL_CHAR : UNQUOTED_UNSAFE_SHELL_CHAR).test(character)) return true;
+      escaped = false;
+      continue;
+    }
+    if (quote === "'") {
+      if (character === "'") quote = undefined;
+      continue;
+    }
+    if (quote === '"') {
+      if (character === '"') quote = undefined;
+      else if (character === "\\") escaped = true;
+      else if (DOUBLE_QUOTED_UNSAFE_SHELL_CHAR.test(character)) return true;
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+    } else if (character === "\\") {
+      escaped = true;
+    } else if (
+      UNQUOTED_UNSAFE_SHELL_CHAR.test(character) ||
+      (character === "#" && (index === 0 || /[ \t;&|]/u.test(command[index - 1]!)))
+    ) {
+      return true;
+    }
+  }
+  return quote !== undefined || escaped;
+}
+
 function classify(command: string, discovery: boolean): boolean {
+  if (!command || /[\n\r]/u.test(command)) return false;
   const withoutNullRedirects = command.replace(SAFE_NULL_REDIRECT_PATTERN, " ");
   const commandWithoutSafeRedirects = discovery
     ? withoutNullRedirects.replace(SAFE_FD_DUPLICATION_PATTERN, " ")
     : withoutNullRedirects;
-  if (!command || /[\n\r`$()<>]/u.test(commandWithoutSafeRedirects)) return false;
+  if (hasUnsafeShellSyntax(commandWithoutSafeRedirects)) return false;
   const commands = tokenizeShellCommands(commandWithoutSafeRedirects);
   return commands.length > 0 && commands.every((words) => isConfidentlyReadOnlyShellWords(words, discovery));
 }

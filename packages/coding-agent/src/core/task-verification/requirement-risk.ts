@@ -45,6 +45,8 @@ const VERIFICATION_SELECTOR_OPTIONS_WITH_VALUE = new Set([
   "--testPathPattern",
 ]);
 const PATH_LIKE_SELECTOR_PATTERN = /[\\/]|\.(?:[cm]?[jt]sx?|py|rs|go)$/iu;
+const CODE_MODULE_PATH_PATTERN =
+  /(^|[\s(`"'[{,;*=|<~\u2013\u2014])((?:[A-Za-z]:)?[\\/]?(?:@?[A-Za-z0-9_.-]+[\\/])*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:[jt]sx?|[cm][jt]s|py|go|rs|rb|java|php|cs|swift|kt))(?=$|[\s)`"'\]},;!*|>\u2013\u2014~]|(?:\.{1,3}|[?:])(?=$|[\s)`"'\]},;!*|>\u2013\u2014~]))/gu;
 const RUNTIME_STATE_INVARIANT_PATTERN =
   /\b(?:no\s+partial\s+mutation|without\s+(?:a\s+)?partial\s+mutat\w*|without\s+(?:partially\s+)?(?:mutat\w*|chang\w*)\s+(?:(?:the|all)\s+)?(?:state|data|history|logs?|positions?|versions?)|(?:preserv\w*|keep\w*|retain\w*)\s+(?:(?:the|all)\s+)?(?:state|data|history|logs?|positions?|versions?)|(?:leav\w*|keep\w*)\s+(?:(?:the|all)\s+)?(?:state|data|history|logs?|positions?|versions?)\s+(?:unchanged|intact)|(?:state|data|history|logs?|positions?|versions?)\s+(?:(?:is|are|remains?|stays?)\s+)?(?:unchanged|intact)|(?:mutat\w*|chang\w*|delet\w*|remov\w*|overwrit\w*|discard\w*|corrupt\w*|truncat\w*|advanc\w*|clear\w*)\s+(?:(?:the|all)\s+)?(?:state|data|history|logs?|positions?|versions?))\b/iu;
 
@@ -76,8 +78,25 @@ export function isProductInvariantRequirementType(type: RequirementType): boolea
 }
 
 export function hasHighRiskRequirementSemantics(value: string): boolean {
-  const semanticText = withoutStaticRollbackPropertyValues(value);
-  const nonRollbackText = withoutProceduralRecoveryFallbacks(withoutRollbackTerms(semanticText));
+  const { semanticText, nonRollbackText } = prepareRiskSemanticsText(value);
+  return matchesHighRiskRequirementSemantics(semanticText, nonRollbackText);
+}
+
+export function isHighRiskText(value: string): boolean {
+  const { semanticText, nonRollbackText } = prepareRiskSemanticsText(value);
+  return HIGH_RISK_PATTERN.test(nonRollbackText) || matchesHighRiskRequirementSemantics(semanticText, nonRollbackText);
+}
+
+function prepareRiskSemanticsText(value: string): { semanticText: string; nonRollbackText: string } {
+  const withoutStaticRollback = withoutStaticRollbackPropertyValues(value);
+  const semanticText = withoutCodeModulePaths(withoutStaticRollback);
+  const nonRollbackText = withoutRollbackTerms(
+    withoutCodeModulePaths(withoutProceduralRecoveryFallbacks(withoutStaticRollback)),
+  );
+  return { semanticText, nonRollbackText };
+}
+
+function matchesHighRiskRequirementSemantics(semanticText: string, nonRollbackText: string): boolean {
   return (
     HIGH_RISK_REQUIREMENT_PATTERN.test(nonRollbackText) ||
     hasRollbackOperationSemantics(semanticText) ||
@@ -85,10 +104,8 @@ export function hasHighRiskRequirementSemantics(value: string): boolean {
   );
 }
 
-export function isHighRiskText(value: string): boolean {
-  const semanticText = withoutStaticRollbackPropertyValues(value);
-  const nonRollbackText = withoutProceduralRecoveryFallbacks(withoutRollbackTerms(semanticText));
-  return HIGH_RISK_PATTERN.test(nonRollbackText) || hasHighRiskRequirementSemantics(semanticText);
+function withoutCodeModulePaths(value: string): string {
+  return value.replace(CODE_MODULE_PATH_PATTERN, "$1code-module");
 }
 
 function withoutProceduralRecoveryFallbacks(value: string): string {
@@ -134,14 +151,10 @@ function maskProceduralAvailabilityCondition(condition: string): string {
 }
 
 function hasRawHighRiskSemantics(value: string): boolean {
-  const semanticText = withoutStaticRollbackPropertyValues(value);
+  const withoutStaticRollback = withoutStaticRollbackPropertyValues(value);
+  const semanticText = withoutCodeModulePaths(withoutStaticRollback);
   const nonRollbackText = withoutRollbackTerms(semanticText);
-  return (
-    HIGH_RISK_PATTERN.test(nonRollbackText) ||
-    HIGH_RISK_REQUIREMENT_PATTERN.test(nonRollbackText) ||
-    hasRollbackOperationSemantics(semanticText) ||
-    hasRuntimeStateSemantics(nonRollbackText)
-  );
+  return HIGH_RISK_PATTERN.test(nonRollbackText) || matchesHighRiskRequirementSemantics(semanticText, nonRollbackText);
 }
 
 function isVerificationCommand(command: string): boolean {

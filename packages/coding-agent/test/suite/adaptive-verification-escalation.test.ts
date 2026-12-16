@@ -1,7 +1,9 @@
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall, type Model } from "@dst0/p-ai";
 import { afterEach, describe, expect, it } from "vitest";
+import { defaultBackgroundProcessManager } from "../../src/core/tools/background-process.ts";
 import { BEGIN_CODE_TASK_TOOL_NAME } from "../../src/core/tools/begin-code-task.ts";
 import {
   type AdaptiveHarness,
@@ -180,5 +182,97 @@ describe("adaptive verification: escalation to STRICT", () => {
     expect(adaptive.requests[2]?.toolNames).toContain("finish_work");
     expect(protocolEvents(adaptive)).toContain("missing_finish_work_retry");
     expect(session._taskVerificationRuntime?.controller.state.taskOwnedPaths).toEqual(["src/a.js"]);
+  });
+
+  it("settles LIGHT-tier yielded processes via process(wait) and escalates delayed source edits", async () => {
+    const adaptive = await setupRepository();
+    const session = adaptive.harness.session;
+    const gateDir = mkdtempSync(join(tmpdir(), "p-light-proc-"));
+    const benignGate = join(gateDir, "benign.go");
+    const mutateGate = join(gateDir, "mutate.go");
+    const benignScript = join(gateDir, "benign.mjs");
+    const mutateScript = join(gateDir, "mutate.mjs");
+    const waitAndRun = (gatePath: string, actionCode: string) =>
+      [
+        "import { existsSync, writeFileSync } from 'node:fs';",
+        `const gate = ${JSON.stringify(gatePath)};`,
+        "const deadline = Date.now() + 15000;",
+        "while (!existsSync(gate) && Date.now() < deadline) {",
+        "  await new Promise((resolve) => setTimeout(resolve, 25));",
+        "}",
+        "if (!existsSync(gate)) throw new Error('Gate timeout: ' + gate);",
+        actionCode,
+      ].join("\n");
+    writeFileSync(benignScript, waitAndRun(benignGate, "console.log('benign done');"));
+    writeFileSync(mutateScript, waitAndRun(mutateGate, "writeFileSync('src/a.js', 'export const value = 99;\\n');"));
+    const benignCmd = `${JSON.stringify(process.execPath)} ${JSON.stringify(benignScript)}`;
+    const mutateCmd = `${JSON.stringify(process.execPath)} ${JSON.stringify(mutateScript)}`;
+    const sessionIdFrom = (request: { messageTexts: string[] }): string =>
+      [...request.messageTexts.join("\n").matchAll(/session (proc_[^\s).]+)/gu)].at(-1)?.[1] ?? "";
+    let benignProcId = "";
+    let mutateProcId = "";
+    let tierAfterBenignWait: string | undefined;
+
+    try {
+      adaptive.respond(
+        tools(fauxToolCall("tool_search", { query: "process" })),
+        tools(fauxToolCall("bash", { command: benignCmd, yield_time_ms: 0 })),
+        (request) => {
+          benignProcId = sessionIdFrom(request);
+          writeFileSync(benignGate, "go");
+          return tools(fauxToolCall("process", { action: "wait", session_id: benignProcId, yield_time_ms: 15000 }));
+        },
+        () => {
+          tierAfterBenignWait = session.getVerificationTierStatus()?.tier;
+          return tools(fauxToolCall("bash", { command: mutateCmd, yield_time_ms: 0 }));
+        },
+        (request) => {
+          mutateProcId = sessionIdFrom(request);
+          writeFileSync(mutateGate, "go");
+          return tools(fauxToolCall("process", { action: "wait", session_id: mutateProcId, yield_time_ms: 15000 }));
+        },
+        tools(
+          fauxToolCall("record_task_verification", {
+            action: "record_completion_checklist",
+            completion_checklist: ["src/a.js exports 99"],
+          }),
+        ),
+        tools(
+          fauxToolCall("bash", {
+            command:
+              "node -e \"if(!require('fs').readFileSync('src/a.js','utf8').includes('99'))process.exit(1);console.log('ok')\"",
+          }),
+        ),
+        tools(fauxToolCall("record_task_verification", { action: "ready_to_finish", unresolved_failures: [] })),
+        tools(
+          fauxToolCall("finish_work", {
+            status: "success",
+            summary: "Settled LIGHT yielded process and verified src/a.js.",
+          }),
+        ),
+      );
+
+      await session.prompt("Inspect the workspace.");
+
+      expect(benignProcId).toMatch(/^proc_/u);
+      expect(mutateProcId).toMatch(/^proc_/u);
+      expect(tierAfterBenignWait).toBe("light");
+      expect(readFileSync(join(adaptive.harness.tempDir, "src/a.js"), "utf8")).toContain("value = 99");
+      expect(session.getVerificationTierStatus()).toMatchObject({
+        tier: "strict",
+        reason: "effect_source",
+        trigger: "src/a.js",
+      });
+      expect(adaptive.harness.eventsOfType("verification_tier_changed")).toMatchObject([
+        { tier: "strict", previousTier: "light", reason: "effect_source", trigger: "src/a.js" },
+      ]);
+      const toolEnds = adaptive.harness.eventsOfType("tool_execution_end");
+      expect(toolEnds.some((e) => e.toolName === "finish_work" && !e.isError)).toBe(true);
+      expect(toolEnds.every((e) => !e.isError)).toBe(true);
+      expect(adaptive.harness.getPendingResponseCount()).toBe(0);
+    } finally {
+      await defaultBackgroundProcessManager.killAll();
+      if (existsSync(gateDir)) rmSync(gateDir, { recursive: true, force: true });
+    }
   });
 });
