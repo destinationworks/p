@@ -53,10 +53,7 @@ export class EmbeddingServerManager {
   async ensureStarted(signal?: AbortSignal): Promise<boolean> {
     if (this.stopPromise) await this.stopPromise;
     // Always check health — server could have died externally
-    const alive = await this.checkHealth();
-    if (alive) {
-      return false;
-    }
+    if (await this.checkHealth()) return false;
 
     // Server is down — restart
     if (this.startPromise) return this.startPromise;
@@ -91,12 +88,27 @@ export class EmbeddingServerManager {
     return new Promise((resolve, reject) => {
       let settled = false;
       let pollTimer: ReturnType<typeof setTimeout> | undefined;
+      let closeTimer: ReturnType<typeof setTimeout> | undefined;
+      let stderrTail = "";
       const settle = (callback: () => void) => {
         if (settled) return;
         settled = true;
         if (pollTimer) clearTimeout(pollTimer);
+        if (closeTimer) clearTimeout(closeTimer);
         signal?.removeEventListener("abort", onAbort);
         callback();
+      };
+      const rejectExit = (code: number | null, exitSignal: NodeJS.Signals | null) => {
+        const lines = stderrTail
+          .split(/\r?\n/u)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .slice(-2);
+        const detail =
+          lines.length === 1 ? lines[0].slice(0, 500) : lines.map((line) => line.slice(0, 248)).join(" | ");
+        const suffix = detail ? `: ${detail}` : "";
+        const message = `Embedding server exited before readiness (code ${code}, signal ${exitSignal})${suffix}`;
+        settle(() => reject(new Error(message)));
       };
       const onAbort = () => {
         this.kill();
@@ -108,10 +120,7 @@ export class EmbeddingServerManager {
       const child = spawn(this.options.pythonExecutable, arguments_, {
         stdio: ["ignore", "pipe", "pipe"],
         detached: false,
-        env: {
-          ...process.env,
-          PYTORCH_ENABLE_MPS_FALLBACK: "1",
-        },
+        env: { ...process.env, PYTORCH_ENABLE_MPS_FALLBACK: "1" },
       });
       this.child = child;
 
@@ -121,7 +130,9 @@ export class EmbeddingServerManager {
       });
 
       child.stderr?.on("data", (data) => {
-        const text = data.toString().trim();
+        const chunk = data.toString();
+        stderrTail = `${stderrTail}${chunk}`.slice(-4_096);
+        const text = chunk.trim();
         if (text) this.options.onLog?.("error", text);
       });
 
@@ -130,40 +141,34 @@ export class EmbeddingServerManager {
         settle(() => reject(new Error(`Failed to start embedding server: ${err.message}`)));
       });
 
-      child.on("exit", (code, signal) => {
+      child.on("exit", (code, exitSignal) => {
         if (this.child === child) {
-          this.options.onLog?.("error", `Embedding server exited with code ${code}, signal ${signal}`);
+          this.options.onLog?.("error", `Embedding server exited with code ${code}, signal ${exitSignal}`);
           this.child = null;
         }
-        settle(() => reject(new Error(`Embedding server exited before readiness (code ${code}, signal ${signal})`)));
+        if (!settled) closeTimer = setTimeout(() => rejectExit(code, exitSignal), 250);
       });
 
-      // Poll /health until the server reports ready or timeout
-      const interval = 1000;
+      child.on("close", (code, exitSignal) => rejectExit(code, exitSignal));
+
       const deadline = Date.now() + this.options.startupTimeoutMs;
-
       const poll = async () => {
-        try {
-          const ok = await this.checkHealth();
-          if (ok) {
-            this.options.onLog?.("debug", "Embedding server ready");
-            settle(() => resolve(true));
-            return;
-          }
-        } catch {
-          // ignore during startup
+        const ok = await this.checkHealth();
+        if (settled) return;
+        if (ok) {
+          this.options.onLog?.("debug", "Embedding server ready");
+          settle(() => resolve(true));
+          return;
         }
-
         if (Date.now() >= deadline) {
           this.kill();
           settle(() => reject(new Error("Embedding server failed to start within timeout")));
           return;
         }
-
-        pollTimer = setTimeout(() => void poll(), interval);
+        pollTimer = setTimeout(() => void poll(), 1000);
       };
 
-      pollTimer = setTimeout(() => void poll(), 2000); // initial delay for model loading
+      pollTimer = setTimeout(() => void poll(), 2000);
     });
   }
 

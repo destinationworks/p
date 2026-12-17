@@ -21,21 +21,49 @@ function positiveTimeout(value, fallback) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-export function isIndexingServiceReady({ configuredDevice, denseEmbeddings, expectedFingerprint, health, status }) {
+const TRANSIENT_EMBEDDING_RESOURCE_ERROR_PATTERN =
+  /insufficient (?:system|accelerator(?: and system)?) memory|memory (?:headroom is below|pressure crossed) the safety reserve|\b(?:out of memory|cannot allocate memory|failed to allocate|MemoryError|oom)\b|\bsignal SIGKILL\b/i;
+
+export function isTransientEmbeddingResourceError(message) {
+  return typeof message === "string" && TRANSIENT_EMBEDDING_RESOURCE_ERROR_PATTERN.test(message);
+}
+
+export function isRemoteEmbeddingConfigured(config) {
+  return (
+    config?.remoteBackendsAllowed === true &&
+    typeof config?.remoteEmbeddingUrl === "string" &&
+    config.remoteEmbeddingUrl.trim().length > 0
+  );
+}
+
+export function isIndexingServiceReady({
+  configuredDevice,
+  denseEmbeddings,
+  expectedFingerprint,
+  health,
+  remoteEmbeddingConfigured = false,
+  status,
+}) {
   if (!status?.running || !Number.isSafeInteger(status.pid) || status.pid <= 0) return false;
   if (!isProcessRunning(status.pid)) return false;
   if (!expectedFingerprint || status.runtimeConfigFingerprint !== expectedFingerprint) return false;
   if (!denseEmbeddings) return true;
-  const embeddingRequired = Array.isArray(status.repos) && status.repos.some(repositoryNeedsEmbedding);
+  const embeddingRequired =
+    Array.isArray(status.repos) &&
+    status.repos.some((repository) => repositoryNeedsEmbedding(repository, { remoteEmbeddingConfigured }));
   if (!health) return !embeddingRequired;
   if (health.status !== "ready" || health.fallbackOccurred === true) return false;
   return matchesConfiguredEmbeddingBackend(configuredDevice, health);
 }
 
-function repositoryNeedsEmbedding(repository) {
+function repositoryNeedsEmbedding(repository, { remoteEmbeddingConfigured = false } = {}) {
   if (!repository || typeof repository !== "object") return false;
-  if (["queued", "initializing", "updating"].includes(repository.state)) return true;
-  return repository.state === "error" && /embedding server|embedding backend/i.test(String(repository.lastError ?? ""));
+  if (["queued", "initializing", "updating"].includes(repository.state)) return !remoteEmbeddingConfigured;
+  if (repository.state !== "error") return false;
+  const message = String(repository.lastError ?? "");
+  if (isTransientEmbeddingResourceError(message)) return false;
+  if (remoteEmbeddingConfigured && /remote embedding|orchestrator embeddings/i.test(message)) return false;
+  return /embedding server|embedding backend/i.test(message);
 }
 
 export async function waitForIndexingServiceReady(agentDir, timeoutMs) {
@@ -46,12 +74,24 @@ export async function waitForIndexingServiceReady(agentDir, timeoutMs) {
   }
   const configuredDevice = typeof config?.embeddingDevice === "string" ? config.embeddingDevice : undefined;
   const denseEmbeddings = config?.searchMode !== "bm25-only";
+  const remoteEmbeddingConfigured = isRemoteEmbeddingConfigured(config);
   const expectedFingerprint = computeIndexingRuntimeConfigFingerprint(agentDir);
   const deadline = Date.now() + (timeoutMs ?? computeIndexingServiceReadyTimeoutMs(config));
   while (Date.now() < deadline) {
     const status = readJson(path.join(agentDir, "indexing-service-status.json"));
     const health = denseEmbeddings ? await readEmbeddingHealth() : undefined;
-    if (isIndexingServiceReady({ configuredDevice, denseEmbeddings, expectedFingerprint, health, status })) return;
+    if (
+      isIndexingServiceReady({
+        configuredDevice,
+        denseEmbeddings,
+        expectedFingerprint,
+        health,
+        remoteEmbeddingConfigured,
+        status,
+      })
+    ) {
+      return;
+    }
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   throw new Error("Timed out waiting for the installed indexing daemon and its configured embedding backend");
