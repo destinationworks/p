@@ -5,7 +5,11 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 
-import { runRealSemanticSearchSmoke, verifySemanticSearchBeforeStart } from "./indexing-semantic-smoke-runner.js";
+import {
+  runRealSemanticSearchSmoke,
+  TRANSIENT_EMBEDDING_UNAVAILABLE_EXIT_CODE,
+  verifySemanticSearchBeforeStart,
+} from "./indexing-semantic-smoke-runner.js";
 
 test("semantic smoke cannot leave reinstall waiting forever after reporting search success", { skip: process.platform === "win32" }, async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "p-semantic-smoke-lifecycle-"));
@@ -138,6 +142,21 @@ test("a passing smoke is returned unchanged while restoring", async () => {
       { scriptPath, timeoutMs: 10_000, env: { P_INDEXING_RESTORING_VERIFIED_RUNTIME: "1" } },
     );
     assert.equal(result.status, 0);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("transient embedding backend unavailability (exit 75) warns and lets a fresh install start the service", async (context) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "p-semantic-smoke-transient-"));
+  const scriptPath = path.join(directory, "transient-smoke.js");
+  fs.writeFileSync(scriptPath, `process.exit(${TRANSIENT_EMBEDDING_UNAVAILABLE_EXIT_CODE});\n`);
+  const warnings = context.mock.method(console, "warn", () => {});
+  try {
+    const result = await verifySemanticSearchBeforeStart({}, { scriptPath, timeoutMs: 10_000, env: {} });
+    assert.equal(result, undefined);
+    assert.equal(warnings.mock.callCount(), 1);
+    assert.match(String(warnings.mock.calls[0].arguments[0]), /transient/i);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Isolate managed-local Qdrant during reinstall semantic-search smoke checks and treat transient embedding backend unavailability as non-fatal while preserving broken-install failures."
+}
