@@ -143,12 +143,15 @@ describe("EmbeddingServerManager early-exit stderr diagnostics", () => {
   it("stops readiness polling when child exits while a health probe is in flight", async () => {
     const dir = mkdtempSync(join(tmpdir(), "p-embed-poll-race-"));
     dirs.push(dir);
+    const triggerPath = join(dir, "exit-now");
     const scriptPath = join(dir, "exit-during-poll.js");
     writeFileSync(
       scriptPath,
       [
         `#!${process.execPath}`,
-        'setTimeout(() => { console.error("RuntimeError: insufficient system memory"); process.exit(1); }, 2150);',
+        'const fs = require("node:fs");',
+        `const trigger = ${JSON.stringify(triggerPath)};`,
+        'setInterval(() => { if (fs.existsSync(trigger)) { console.error("RuntimeError: insufficient system memory"); process.exit(1); } }, 25);',
       ].join("\n"),
     );
     chmodSync(scriptPath, 0o755);
@@ -159,7 +162,8 @@ describe("EmbeddingServerManager early-exit stderr diagnostics", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       if (String(input).includes(`127.0.0.1:${port}/health`)) {
         healthCalls++;
-        if (healthCalls >= 3) {
+        if (healthCalls === 4) {
+          writeFileSync(triggerPath, "1");
           await new Promise((resolve) => setTimeout(resolve, 400));
         }
         return new Response("loading", { status: 503 });
@@ -173,7 +177,8 @@ describe("EmbeddingServerManager early-exit stderr diagnostics", () => {
     });
     await expect(manager.ensureStarted()).rejects.toThrow(/insufficient system memory/u);
     const callsAfterReject = healthCalls;
+    expect(callsAfterReject).toBeGreaterThanOrEqual(4);
     await new Promise((resolve) => setTimeout(resolve, 1300));
     expect(healthCalls).toBe(callsAfterReject);
-  }, 10_000);
+  }, 15_000);
 });
