@@ -15,6 +15,8 @@ import {
 import { evidenceMutationChecklistGate } from "./completion-checklist.ts";
 import { snapshotNativeToolCallContext } from "./native-tool-result-context.ts";
 import { observedInLightTier, observeOnlyBeforeToolCall } from "./observe-only-gate.ts";
+import { captureNativeYieldedShell } from "./process-session-snapshots.ts";
+import { isTrackedProcessKill, yieldedProcessLimitGate } from "./process-test-completion.ts";
 import { requirementDefinitionMutationGate } from "./requirement-definition-mutation-gate.ts";
 import { requirementProofCommandGate } from "./requirement-proof-command-gate.ts";
 import { canPotentiallyChangeWorkspace, requirementSourceMutationGate } from "./requirement-source-gate.ts";
@@ -72,7 +74,9 @@ export function do_install(self: TaskVerificationController, agent: Agent): void
       effect.kind === "unknown";
     const workspaceMutationAttempt =
       effect.kind === "workspace_write" || (potentialWorkspaceMutation && !testInvocation);
-    const mutationAttempt = workspaceMutationAttempt || (!self.observeOnly && effect.kind === "external_write");
+    const trackedProcessKill = isTrackedProcessKill(self, context, effect);
+    const mutationAttempt =
+      workspaceMutationAttempt || (!self.observeOnly && effect.kind === "external_write" && !trackedProcessKill);
     if (mutationAttempt) {
       self.activeMutationAttempts.add(context.toolCall.id);
       self.mutationAttemptRevision += 1;
@@ -120,6 +124,7 @@ export function do_install(self: TaskVerificationController, agent: Agent): void
   agent.afterToolCall = async (context, signal) => {
     if (self.unobservedCalls.delete(context.toolCall.id)) return await previousAfterToolCall?.(context, signal);
     const nativeContext = snapshotNativeToolCallContext(context);
+    captureNativeYieldedShell(nativeContext, context);
     let previousFailed = false;
     let previousError: unknown;
     let previousResult: AfterToolCallResult | undefined;
@@ -169,8 +174,10 @@ export function do_beforeToolCall(self: TaskVerificationController, context: Bef
     toolName === "finish_work" &&
     argsRecord(context.args).status !== "partial" &&
     argsRecord(context.args).status !== "failed";
+  const trackedProcessKill = isTrackedProcessKill(self, context, effect);
   const mutatingEffect =
-    effect.kind === "workspace_write" || effect.kind === "external_write" || effect.kind === "unknown";
+    !trackedProcessKill &&
+    (effect.kind === "workspace_write" || effect.kind === "external_write" || effect.kind === "unknown");
   const guardedEffect =
     publish || successfulFinish || canPotentiallyChangeWorkspace(toolName, context.args) || mutatingEffect;
   if (self.restoreError && guardedEffect) {
@@ -214,6 +221,10 @@ export function do_beforeToolCall(self: TaskVerificationController, context: Bef
       context.args.files_changed = [...(self.state.taskOwnedPaths ?? [])].sort();
     }
     return undefined;
+  }
+  if (isShellTool(toolName)) {
+    const yieldedLimitGate = yieldedProcessLimitGate(self);
+    if (yieldedLimitGate) return yieldedLimitGate;
   }
   if (
     self.mode === "audit" &&

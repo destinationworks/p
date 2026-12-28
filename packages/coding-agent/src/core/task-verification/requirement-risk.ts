@@ -77,6 +77,11 @@ export function isProductInvariantRequirementType(type: RequirementType): boolea
   return type !== "workflow" && type !== "verification";
 }
 
+export function hasHighRiskDomainSemantics(value: string): boolean {
+  const { semanticText, nonRollbackText } = prepareRiskSemanticsText(value);
+  return HIGH_RISK_REQUIREMENT_PATTERN.test(nonRollbackText) || hasRollbackOperationSemantics(semanticText);
+}
+
 export function hasHighRiskRequirementSemantics(value: string): boolean {
   const { semanticText, nonRollbackText } = prepareRiskSemanticsText(value);
   return matchesHighRiskRequirementSemantics(semanticText, nonRollbackText);
@@ -104,8 +109,12 @@ function matchesHighRiskRequirementSemantics(semanticText: string, nonRollbackTe
   );
 }
 
-function withoutCodeModulePaths(value: string): string {
-  return value.replace(CODE_MODULE_PATH_PATTERN, "$1code-module");
+export function maskHighRiskCriterionText(value: string): string {
+  return withoutCodeModulePaths(withoutProceduralRecoveryFallbacks(withoutStaticRollbackPropertyValues(value)));
+}
+
+export function withoutCodeModulePaths(value: string): string {
+  return value.replace(CODE_MODULE_PATH_PATTERN, "$1mod");
 }
 
 function withoutProceduralRecoveryFallbacks(value: string): string {
@@ -136,7 +145,7 @@ function maskProceduralCommand(match: string, candidate: string): string {
     .trim();
   if (!isVerificationCommand(normalizedCommand)) return match;
   const semanticCondition = maskProceduralAvailabilityCondition(condition);
-  return ` ${semanticCondition.length > 0 ? `${semanticCondition} ` : ""}test-command fallback${remainder}`;
+  return ` ${semanticCondition.length > 0 ? `${semanticCondition} ` : ""}cmd${remainder}`;
 }
 
 function maskProceduralAvailabilityCondition(condition: string): string {
@@ -147,7 +156,7 @@ function maskProceduralAvailabilityCondition(condition: string): string {
   if (!isVerificationCommand(normalizedSubject) && !GENERIC_TEST_SUBJECT_PATTERN.test(normalizedSubject)) {
     return condition;
   }
-  return `${availabilityMatch[1]}test-command${availabilityMatch[3]}`;
+  return `${availabilityMatch[1]}cmd${availabilityMatch[3]}`;
 }
 
 function hasRawHighRiskSemantics(value: string): boolean {

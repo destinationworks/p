@@ -11,9 +11,13 @@ const RUNTIME_ASSERTION_FAILURE_PATTERN = /(?:^|\n)\s*Assertion failed(?:\s*:|\s
 function hasPositiveUnittestResult(clean: string): boolean {
   for (const match of clean.matchAll(UNITTEST_SUMMARY_PATTERN)) {
     const ran = Number(match[1]);
-    const skippedMatch = match[2] === undefined ? null : /\bskipped=(\d+)\b/u.exec(match[2]);
-    const skipped = skippedMatch === null ? 0 : Number(skippedMatch[1]);
-    if (ran > skipped) return true;
+    let nonPassing = 0;
+    if (match[2] !== undefined) {
+      for (const qualifier of match[2].matchAll(/\b(?:skipped|expected failures)=(\d+)\b/gu)) {
+        nonPassing += Number(qualifier[1]);
+      }
+    }
+    if (ran > nonPassing) return true;
   }
   return false;
 }

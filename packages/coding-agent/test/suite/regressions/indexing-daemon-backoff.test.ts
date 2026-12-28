@@ -83,5 +83,19 @@ describe("resource failure detection", () => {
         ),
       ).toBe(true);
     });
+
+    it("detects resource_manager memory reserve refusals, MemoryError, and SIGKILL", () => {
+      for (const message of [
+        "RuntimeError: Refusing to load Qwen: insufficient system memory for the embedding model",
+        "RuntimeError: Refusing to load Qwen: insufficient accelerator and system memory",
+        "Requested apple-ane backend selected cpu; refusing CPU fallback: apple-ane memory headroom is below the safety reserve",
+        "mps memory pressure crossed the safety reserve; refusing CPU fallback",
+        "OSError: cannot allocate memory",
+        "MemoryError: unable to allocate array",
+        "Embedding server exited before readiness (code null, signal SIGKILL)",
+      ]) {
+        expect(isResourceFailure(new Error(message))).toBe(true);
+      }
+    });
   });
 });

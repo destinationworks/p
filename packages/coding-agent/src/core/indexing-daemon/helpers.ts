@@ -16,10 +16,13 @@ export function isResourceFailure(error: unknown): boolean {
   if (error instanceof Error && Reflect.get(error, "kind") === "resource") return true;
   // Match resource error messages by content
   return (
-    /\b(out of memory|oom|OOM)\b/i.test(message) ||
+    /\b(out of memory|cannot allocate memory|MemoryError|oom|OOM)\b/i.test(message) ||
+    /insufficient (?:system|accelerator(?: and system)?) memory/i.test(message) ||
+    /memory (?:headroom is below|pressure crossed) the safety reserve/i.test(message) ||
     /\bno space left on device\b/i.test(message) ||
     /\bfailed to allocate\b/i.test(message) ||
     /\b(EMFILE|ENOSPC|ENFILE)\b/i.test(message) ||
+    /\bsignal SIGKILL\b/i.test(message) ||
     /(?:Aborted \(core dumped\)|process died with exit code \d+ and signal SIGABRT)/i.test(message)
   );
 }

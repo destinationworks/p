@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const MAX_GIT_OUTPUT_BYTES = 32 * 1024 * 1024;
 const MAX_UNTRACKED_FILES = 2_000;
+const EXCLUDED_CACHE_SEGMENTS = ["__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"] as const;
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
   const result = await execFileAsync("git", args, {
@@ -25,7 +26,12 @@ function workspacePathspecs(cwd: string, excludedPaths: readonly string[]): stri
     if (!workspaceRelative || workspaceRelative === ".." || workspaceRelative.startsWith(`..${sep}`)) continue;
     excluded.push(workspaceRelative.split(sep).join("/"));
   }
-  return ["--", ".", ...excluded.map((path) => `:(exclude,literal)${path}`)];
+  return [
+    "--",
+    ".",
+    ...excluded.map((path) => `:(exclude,literal)${path}`),
+    ...EXCLUDED_CACHE_SEGMENTS.map((segment) => `:(exclude,glob)**/${segment}/**`),
+  ];
 }
 
 /**
@@ -33,7 +39,8 @@ function workspacePathspecs(cwd: string, excludedPaths: readonly string[]): stri
  *
  * The fingerprint includes HEAD/branch/status, the full tracked diff against
  * HEAD, and size/mtime metadata for untracked files. It intentionally ignores
- * git-ignored build output so normal tests do not invalidate verification.
+ * git-ignored build output and Python cache directories so normal tests do not
+ * invalidate verification.
  */
 export async function captureWorkspaceFingerprint(
   cwd: string,

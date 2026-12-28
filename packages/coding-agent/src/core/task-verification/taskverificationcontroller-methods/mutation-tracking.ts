@@ -16,6 +16,7 @@ import {
   isPublishCommand,
   isRecognizedBashMutation,
   isShellTool,
+  pathArgument,
   summarizeOutput,
 } from "../tool-classification.ts";
 import type { TaskVerificationEvidence } from "../types.ts";
@@ -26,6 +27,7 @@ import { recordDeclaredExternalReadback } from "./external-readback-evidence.ts"
 import {
   detectTrackedProcessFingerprintMutation,
   isProcessTestLikeMutation,
+  isTrackedProcessKill,
   prepareProcessAfterToolCall,
   processMutationSourceContext,
   resolveProcessEvidenceSource,
@@ -67,8 +69,12 @@ export async function do_afterToolCall(
   }
   const effect = resolvedTaskVerificationToolEffect(context);
   const preparedProcess = prepareProcessAfterToolCall(self, context, effect, nativeIsError);
+  const trackedProcessKill = isTrackedProcessKill(self, context, effect);
   const successfulExternalEffect =
-    !self.observeOnly && !effectiveIsError && (effect.kind === "external_write" || effect.kind === "unknown");
+    !self.observeOnly &&
+    !effectiveIsError &&
+    !trackedProcessKill &&
+    (effect.kind === "external_write" || effect.kind === "unknown");
   const capturedSourceSnapshot = self.workspaceSourceSnapshots.has(context.toolCall.id);
   const workspaceEffect = effect.kind === "workspace_write" || effect.kind === "unknown" || capturedSourceSnapshot;
   const fingerprintMutation = await detectTrackedProcessFingerprintMutation(self, preparedProcess);
@@ -88,6 +94,7 @@ export async function do_afterToolCall(
     sourceAfter: sourceMutation.after,
     testBefore,
     afterFingerprint: fingerprintMutation.afterFingerprint,
+    hasDirectPathHint: pathArgument(context.args) !== undefined,
     toolCallId: context.toolCall.id,
   });
   if (detectedMutation) {

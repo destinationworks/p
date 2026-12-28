@@ -4,8 +4,8 @@ import type {
   BeforeToolCallContext,
   BeforeToolCallResult,
 } from "@dst0/p-agent-core";
-import { TEST_OPT_OUT_PATTERN } from "../constants.ts";
 import { tokenizeShellCommands } from "../git-command-classification.ts";
+import { testVerificationOptedOutInTexts } from "../requirement-checks.ts";
 import type { TaskVerificationController } from "../taskverificationcontroller.ts";
 import { MAX_UNVERIFIED_TEST_PATHS } from "../test-authoring-state-validation.ts";
 import { isDirectMutationTool, isShellTool, pathArgument, shellCommand } from "../tool-classification.ts";
@@ -17,12 +17,8 @@ import {
   unsupportedTestOptions,
 } from "./test-invocation-selection.ts";
 import { normalizedTestPath, npxNodeSelections, selectionNamesPath } from "./test-path-matching.ts";
+import { testPathMatchesGlob } from "./test-selector-matching.ts";
 import { captureTestWorkspaceSnapshot, changedTestPaths } from "./test-workspace-snapshot.ts";
-
-const TEST_REQUIRED_PATTERN =
-  /\b(?:never|do not|don't|dont)\s+(?:skip|avoid)\s+(?:the\s+)?tests?\b|\b(?:never|do not|don't|dont)\s+(?:finish|complete|ship|publish)\b[^\n.;]{0,80}\bwithout\b[^\n.;]{0,30}\btests?\b/iu;
-const TEST_VERIFICATION_REQUEST_PATTERN =
-  /\b(?:run|execute|rerun|pass)\b[^\n.;]{0,40}\btests?\b|(?:запуст|прогон)[^\n.;]{0,30}\bтест/iu;
 
 export function reserveTestMutation(
   self: TaskVerificationController,
@@ -145,6 +141,7 @@ export function clearVerifiedTestPaths(
   const unsupportedNpxPaths = npxNodeSelections(self, evidence.descriptor, pending);
   if (
     unsupportedNpxPaths.length > 0 &&
+    !testVerificationOptedOut(self) &&
     !invocation &&
     !evidence.isError &&
     isShellTool(evidence.toolName) &&
@@ -182,7 +179,13 @@ export function clearVerifiedTestPaths(
   }
   const startedPaths = new Set(started.unverifiedTestPaths);
   const eligible = pending.filter((testPath) => startedPaths.has(testPath));
-  const matched = eligible.filter((testPath) => selectionNamesPath(self, selection.pathSelectors, testPath));
+  const canMatchPathGlobs =
+    invocation.ecosystem === "python" && selection.testNames.length === 0 && invocation.workingDirectories.length === 0;
+  const matched = eligible.filter(
+    (testPath) =>
+      selectionNamesPath(self, selection.pathSelectors, testPath) ||
+      (canMatchPathGlobs && selection.pathGlobs.some((glob) => testPathMatchesGlob(testPath, glob))),
+  );
   const clearsAll = selection.broad;
   if (matched.length === 0 && !clearsAll) {
     return self.state.unverifiedTestPathOverflow && pending.length === 0
@@ -281,14 +284,5 @@ export function testVerificationOptedOut(self: TaskVerificationController): bool
   const prompts = self.state.taskPrompts?.length
     ? self.state.taskPrompts.map((prompt) => prompt.text)
     : [self.state.taskContext ?? self.latestUserPrompt];
-  for (let promptIndex = prompts.length - 1; promptIndex >= 0; promptIndex--) {
-    const clauses = prompts[promptIndex]!.split(/(?:[\n;!?]+|\.(?=\s|$))/u);
-    for (let clauseIndex = clauses.length - 1; clauseIndex >= 0; clauseIndex--) {
-      const clause = clauses[clauseIndex]!;
-      if (TEST_REQUIRED_PATTERN.test(clause)) return false;
-      if (TEST_OPT_OUT_PATTERN.test(clause)) return true;
-      if (TEST_VERIFICATION_REQUEST_PATTERN.test(clause)) return false;
-    }
-  }
-  return false;
+  return testVerificationOptedOutInTexts(prompts);
 }

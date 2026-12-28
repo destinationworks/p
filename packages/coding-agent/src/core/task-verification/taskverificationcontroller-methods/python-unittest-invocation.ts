@@ -9,7 +9,7 @@ export interface PythonTestInvocation {
 }
 
 const PYTHON_SAFE_PRE_MODULE_FLAG = /^-[BEIPSbdqsuv]+$/u;
-const PYTHON_MODULE_FLAG_PATTERN = /^-[BEIPSbdqsuv]*m$/u;
+const PYTHON_MODULE_FLAG_PATTERN = /^-[BEIPSbdqsuv]*m(.*)$/u;
 const UNITTEST_BOOLEAN_LONG_OPTIONS = new Set([
   "--buffer",
   "--catch",
@@ -23,9 +23,8 @@ const UNITTEST_DURATIONS_OPTIONS = new Set(["--durations"]);
 const UNITTEST_START_DIR_OPTIONS = new Set(["-s", "--start-directory"]);
 const UNITTEST_TOP_DIR_OPTIONS = new Set(["-t", "--top-level-directory"]);
 const UNITTEST_PATTERN_OPTIONS = new Set(["-p", "--pattern"]);
-const UNITTEST_BROAD_START_DIRS = new Set(["", "test", "tests", "__tests__"]);
 const UNITTEST_BROAD_PATTERN = /^test_?\*\.py$/u;
-const UNITTEST_SAFE_FILE_PATTERN = /^test_[^/\\?[\]{}!]+\.py$/u;
+const UNITTEST_SAFE_FILE_PATTERN = /^(?!.*\*\*)test_[^/\\?[\]{}!]+\.py$/u;
 const UNITTEST_SAFE_DIR_PATTERN = /^(?!-)(?!.*\.py$)[^\s*?[\]{}!$<>|;&\u0000-\u001f\u007f]+$/u;
 const UNITTEST_DOTTED_TARGET_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/u;
 const UNITTEST_TEST_MODULE_PATTERN = /^test_[A-Za-z0-9_]+$/iu;
@@ -38,10 +37,12 @@ interface ParsedOptionValue {
 export function pythonTestInvocation(words: readonly string[]): PythonTestInvocation | undefined {
   for (let index = 1; index < words.length; index++) {
     const word = words[index]!;
-    if (PYTHON_MODULE_FLAG_PATTERN.test(word)) {
-      const moduleName = words[index + 1];
+    const moduleMatch = PYTHON_MODULE_FLAG_PATTERN.exec(word);
+    if (moduleMatch !== null) {
+      const attachedModule = moduleMatch[1]!;
+      const moduleName = attachedModule || words[index + 1];
       if (moduleName !== "pytest" && moduleName !== "unittest") return undefined;
-      const rawArgs = words.slice(index + 2);
+      const rawArgs = words.slice(attachedModule ? index + 1 : index + 2);
       return {
         args: moduleName === "unittest" ? normalizeUnittestArgs(rawArgs) : rawArgs,
         allowsBareName: false,
@@ -140,8 +141,10 @@ function normalizeUnittestArgs(rawArgs: readonly string[]): string[] {
   }
 
   if (discoverPattern !== undefined) {
-    normalized.push(startDir ? `${startDir}/${discoverPattern}` : discoverPattern);
-  } else if (discoverMode && !UNITTEST_BROAD_START_DIRS.has(startDir)) {
+    normalized.push(
+      startDir ? `${startDir}/${discoverPattern.includes("*") ? "**/" : ""}${discoverPattern}` : discoverPattern,
+    );
+  } else if (discoverMode && startDir) {
     normalized.push(`${startDir}/**/test_*.py`);
   }
   return normalized;

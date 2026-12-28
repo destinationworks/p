@@ -23,12 +23,11 @@ describe("Python unittest command classification and selection", () => {
     const broadCommands = [
       "python3 -m unittest",
       "python3 -m unittest -v",
-      "python3 -m unittest discover -s tests -v",
       "python -m unittest discover -v",
-      "python3 -B -m unittest discover -s tests",
-      "python3 -Bm unittest discover -s tests",
-      "python3 -m unittest discover -v -s ./tests/ -t . -p 'test_*.py' -f -b -c -q --locals --durations 5",
-      "python3 -m unittest discover --start-directory=tests --top-level-directory=. --pattern=test*.py --verbose --failfast --buffer --catch --quiet --durations=0",
+      "python3 -B -m unittest discover",
+      "python3 -Bm unittest discover",
+      "python3 -m unittest discover -v -s . -t . -p 'test_*.py' -f -b -c -q --locals --durations 5",
+      "python3 -m unittest discover --start-directory=. --top-level-directory=. --pattern=test*.py --verbose --failfast --buffer --catch --quiet --durations=0",
       "python3 -m unittest discover -s . -p test_circle.py -p 'test_*.py'",
     ];
 
@@ -119,7 +118,13 @@ describe("Python unittest command classification and selection", () => {
     for (const [command, expected] of [
       [
         "python3 -m unittest discover -s tests -k circle -v",
-        { broad: false, pathGlobs: [], pathSelectors: [], testNames: ["circle"], vacuous: false },
+        {
+          broad: false,
+          pathGlobs: ["tests/**/test_*.py"],
+          pathSelectors: [],
+          testNames: ["circle"],
+          vacuous: false,
+        },
       ],
       [
         "python3 -m unittest discover -k=circle",
@@ -143,7 +148,7 @@ describe("Python unittest command classification and selection", () => {
       ],
       [
         "python3 -m unittest discover -s tests -p 'test_circle*.py'",
-        { broad: false, pathGlobs: ["tests/test_circle*.py"], pathSelectors: [], testNames: [], vacuous: false },
+        { broad: false, pathGlobs: ["tests/**/test_circle*.py"], pathSelectors: [], testNames: [], vacuous: false },
       ],
       [
         "python3 -m unittest -v -- tests/test_circle.py",
@@ -252,17 +257,19 @@ describe("Python unittest output parsing", () => {
     expect(hasPositivePassingTestResult("Ran 5 tests in 0.002s\n\n\x1b[32mOK\x1b[0m\n")).toBe(true);
     expect(hasPositivePassingTestResult("Ran 3 tests in 0.001s\n\nOK (skipped=2)\n")).toBe(true);
     expect(hasPositivePassingTestResult("Ran 3 tests in 0.001s\n\nOK (expected failures=1)\n")).toBe(true);
-    expect(hasPositivePassingTestResult("Ran 2 tests in 0.001s\n\nOK (skipped=1, expected failures=1)\n")).toBe(true);
+    expect(hasPositivePassingTestResult("Ran 3 tests in 0.001s\n\nOK (skipped=1, expected failures=1)\n")).toBe(true);
     expect(hasPositivePassingTestResult("Ran 1 test in 0.000s\n\nOK (skipped=1)\nRan 2 tests in 0.001s\n\nOK\n")).toBe(
       true,
     );
   });
 
-  it("rejects zero-test, all-skipped, invalid-qualifier, failed, and errored unittest outputs", () => {
+  it("rejects zero-test, all-skipped, expected-failure-only, invalid-qualifier, failed, and errored unittest outputs", () => {
     expect(hasPositivePassingTestResult("Ran 0 tests in 0.000s\n\nNO TESTS RAN\n")).toBe(false);
     expect(hasPositivePassingTestResult("Ran 0 tests in 0.000s\n\nOK\n")).toBe(false);
     expect(hasPositivePassingTestResult("Ran 0 tests in 0.000s\n\nOK (skipped=1)\n")).toBe(false);
     expect(hasPositivePassingTestResult("Ran 2 tests in 0.001s\n\nOK (skipped=2)\n")).toBe(false);
+    expect(hasPositivePassingTestResult("Ran 1 test in 0.001s\n\nOK (expected failures=1)\n")).toBe(false);
+    expect(hasPositivePassingTestResult("Ran 2 tests in 0.001s\n\nOK (skipped=1, expected failures=1)\n")).toBe(false);
     expect(hasPositivePassingTestResult("Ran 2 tests in 0.001s\n\nOK (unexpected successes=2)\n")).toBe(false);
     expect(hasPositivePassingTestResult("Ran 1 test in 0.001s\n\nOK (dry-run)\n")).toBe(false);
     expect(hasPositivePassingTestResult("Ran 2 tests in 0.001s\n\nFAILED (failures=1)\n")).toBe(false);

@@ -3,10 +3,11 @@ import { isProcessObservationArgs } from "../../tools/tool-effects.ts";
 import { captureWorkspaceFingerprint } from "../../workspace-fingerprint.ts";
 import type { TaskVerificationResolvedToolEffect } from "../external-effect-state.ts";
 import type { TaskVerificationController } from "../taskverificationcontroller.ts";
-import { isShellTool } from "../tool-classification.ts";
+import { argsRecord, isShellTool } from "../tool-classification.ts";
 import type { VerificationResult } from "../types.ts";
 import {
   isTrackedProcessStillRunning,
+  isUnknownProcessSessionError,
   processSessionId,
   syncTrackedProcessSnapshots,
   yieldedShellInfo,
@@ -42,7 +43,13 @@ export interface YieldedProcessSession {
 
 export type PreparedProcessContext =
   | { kind: "yielded_shell"; capture: YieldedProcessSession }
-  | { kind: "tracked_process"; tracked: YieldedProcessSession; stillRunning: boolean; isObservation: boolean };
+  | {
+      kind: "tracked_process";
+      tracked: YieldedProcessSession;
+      stillRunning: boolean;
+      isObservation: boolean;
+      unknownSession: boolean;
+    };
 
 export interface SettledProcessEvidenceTarget {
   toolName: string;
@@ -60,8 +67,11 @@ interface ProcessSettlementInput {
   sourceAfter?: SourceWorkspaceSnapshot;
   testBefore?: TestWorkspaceSnapshot;
   afterFingerprint?: string;
+  hasDirectPathHint: boolean;
   toolCallId: string;
 }
+
+export const MAX_TRACKED_YIELDED_PROCESSES = 64;
 
 const yieldedProcessSessions = new WeakMap<TaskVerificationController, Map<string, YieldedProcessSession>>();
 
@@ -100,6 +110,25 @@ export function activeYieldedProcessesGate(
 
 export function clearTrackedYieldedProcesses(self: TaskVerificationController): void {
   yieldedProcessSessions.delete(self);
+}
+
+export function isTrackedProcessKill(
+  self: TaskVerificationController,
+  context: { toolCall: { name: string }; args: unknown },
+  effect: TaskVerificationResolvedToolEffect,
+): boolean {
+  if (effect.source !== "builtin" || context.toolCall.name !== "process") return false;
+  if (argsRecord(context.args).action !== "kill") return false;
+  const sessionId = processSessionId(context.args);
+  return Boolean(sessionId && yieldedProcessSessions.get(self)?.has(sessionId));
+}
+
+export function yieldedProcessLimitGate(self: TaskVerificationController): BeforeToolCallResult | undefined {
+  const count = yieldedProcessSessions.get(self)?.size ?? 0;
+  if (count < MAX_TRACKED_YIELDED_PROCESSES) return undefined;
+  return self.blocked(
+    `Cannot run shell command: too many unsettled yielded background bash processes (${count}). Wait for or kill existing sessions with the process tool first.`,
+  );
 }
 
 export function prepareProcessAfterToolCall(
@@ -149,6 +178,7 @@ export function prepareProcessAfterToolCall(
     tracked,
     stillRunning: isTrackedProcessStillRunning(context, tracked.sessionId, nativeIsError),
     isObservation: isProcessObservationArgs(context.args),
+    unknownSession: isUnknownProcessSessionError(context, tracked.sessionId, nativeIsError),
   };
 }
 
@@ -181,22 +211,25 @@ export async function settlePreparedProcessAfterMutation(
         : undefined;
   const activeSessions = yieldedProcessSessions.get(self);
   if (settlement.workspaceMutation && activeSessions && activeSessions.size > 0) {
-    await syncTrackedProcessSnapshots(
-      self.sessionManager.getCwd(),
-      self.sessionManager.getSessionFile(),
-      [...activeSessions.values()],
-      settlement.sourceBefore,
-      settlement.sourceAfter,
-      settlement.testBefore,
-      settlement.testWorkspaceMutated,
-      currentSessionId,
-    );
+    await syncTrackedProcessSnapshots(self, {
+      sessions: [...activeSessions.values()],
+      sourceBefore: settlement.sourceBefore,
+      sourceAfter: settlement.sourceAfter,
+      testBefore: settlement.testBefore,
+      testWorkspaceMutated: settlement.testWorkspaceMutated,
+      hasDirectPathHint: settlement.hasDirectPathHint,
+      excludeSessionId: currentSessionId,
+    });
   }
   if (!prepared) return { suppressEvidence: false };
   if (prepared.kind === "yielded_shell") {
     const capture = prepared.capture;
     const sessions = sessionMap(self);
     if (!sessions.has(capture.sessionId)) {
+      for (const oldestId of sessions.keys()) {
+        if (sessions.size < MAX_TRACKED_YIELDED_PROCESSES) break;
+        sessions.delete(oldestId);
+      }
       const sessionFile = self.sessionManager.getSessionFile();
       const [nextTestSnapshot, nextFingerprint] = await Promise.all([
         settlement.testWorkspaceMutated
@@ -221,7 +254,7 @@ export async function settlePreparedProcessAfterMutation(
     }
     return { suppressEvidence: false };
   }
-  const { tracked, stillRunning, isObservation } = prepared;
+  const { tracked, stillRunning, isObservation, unknownSession } = prepared;
   if (stillRunning) {
     if (settlement.detectedMutation) tracked.hadMutation = true;
     tracked.sourceSnapshot = settlement.sourceAfter ?? tracked.sourceSnapshot;
@@ -239,7 +272,9 @@ export async function settlePreparedProcessAfterMutation(
     if (settlement.workspaceMutation) tracked.testMutationReservation = undefined;
     return { suppressEvidence: !settlement.detectedMutation };
   }
-  yieldedProcessSessions.get(self)?.delete(tracked.sessionId);
+  activeSessions?.delete(tracked.sessionId);
+  if (activeSessions?.size === 0) yieldedProcessSessions.delete(self);
+  if (unknownSession) return { suppressEvidence: true };
   if (settlement.detectedMutation || tracked.hadMutation || !isObservation) return { suppressEvidence: false };
   return {
     suppressEvidence: false,

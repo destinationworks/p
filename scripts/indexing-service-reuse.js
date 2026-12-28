@@ -5,7 +5,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { isIndexingServiceReady, readEmbeddingHealth, readJson } from "./indexing-service-health.js";
+import {
+  isIndexingServiceReady,
+  isRemoteEmbeddingConfigured,
+  readEmbeddingHealth,
+  readJson,
+} from "./indexing-service-health.js";
 
 const REUSE_DECISION_FILE = "indexing-version-unchanged";
 const REUSE_DECISION_FORMAT_VERSION = 2;
@@ -20,6 +25,7 @@ export function canReuseIndexingService({
   newIndexingVersion,
   newRuntimeConfigFingerprint,
   newRuntimeProvenance,
+  remoteEmbeddingConfigured = false,
   status,
 }) {
   if (!newIndexingVersion || status?.indexingVersion !== newIndexingVersion) return false;
@@ -29,6 +35,7 @@ export function canReuseIndexingService({
     denseEmbeddings,
     expectedFingerprint: newRuntimeConfigFingerprint,
     health,
+    remoteEmbeddingConfigured,
     status,
   });
 }
@@ -156,6 +163,7 @@ export async function inspectIndexingServiceReuse(agentDir, newIndexingVersion, 
     newIndexingVersion,
     newRuntimeConfigFingerprint,
     newRuntimeProvenance: getCurrentIndexingRuntimeProvenance(),
+    remoteEmbeddingConfigured: isRemoteEmbeddingConfigured(config),
     status,
   });
 }

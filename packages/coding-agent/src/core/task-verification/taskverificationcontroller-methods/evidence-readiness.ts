@@ -3,7 +3,7 @@ import type { BeforeToolCallResult } from "@dst0/p-agent-core";
 import { isAuthoritativeTypecheckCommand } from "../check-command-classification.ts";
 import { frozenSourceOutputRestoreError } from "../critical-proof-source-output-revalidation.ts";
 import { revalidateCriticalProofSources } from "../evidence-critical-proof-observation.ts";
-import { testsRequested, typecheckRequested } from "../requirement-checks.ts";
+import { testsRequested, testsRequestedInTexts, typecheckRequested } from "../requirement-checks.ts";
 import type { TaskVerificationController } from "../taskverificationcontroller.ts";
 import { isShellTool, normalizeStrings } from "../tool-classification.ts";
 import type { EvidenceVerificationInput, TaskVerificationEvidence, VerificationResult } from "../types.ts";
@@ -220,8 +220,14 @@ function requestedEvidenceError(
 ): string | undefined {
   const taskText = self.taskText();
   const mappedEvidence = [...evidence.values()];
+  const userPrompts = self.state.taskPrompts?.length
+    ? self.state.taskPrompts.map((prompt) => prompt.text)
+    : self.state.taskContext || self.latestUserPrompt
+      ? [self.state.taskContext ?? self.latestUserPrompt]
+      : [];
+  const requiresTests = userPrompts.length > 0 ? testsRequestedInTexts(userPrompts) : testsRequested(taskText);
   if (
-    testsRequested(taskText) &&
+    requiresTests &&
     !mappedEvidence.some(
       (item) =>
         isShellTool(item.toolName) &&
