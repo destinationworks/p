@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Added",
+  "summary": "Add shared Agent Memory hooks with optional two-way project isolation and a managed P extension."
+}

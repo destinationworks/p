@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "packages": ["coding-agent"],
+  "type": "Fixed",
+  "summary": "Restore shared recall across open projects, bind P and Antigravity learning to completed requests, and back up managed helpers before updates."
+}
